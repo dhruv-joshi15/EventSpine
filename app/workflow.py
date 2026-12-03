@@ -34,7 +34,7 @@ class WorkflowRunner:
                        WHERE w.id=?""", (run_id,)
                 ).fetchone()
                 if run["status"] not in INCOMPLETE:
-                    return
+                    return False
                 if recovering:
                     db.execute("UPDATE workflow_runs SET recovered_at=? WHERE id=?", (now(), run_id))
                 db.execute("UPDATE workflow_runs SET status='running' WHERE id=?", (run_id,))
@@ -52,8 +52,7 @@ class WorkflowRunner:
                     db.execute("UPDATE workflow_runs SET status='interrupted' WHERE id=?", (run_id,))
             if interrupt:
                 return
-            self._draft(run)
-            return True
+            return self._draft(run)
 
     def _draft(self, run):
         run_id = run["id"]
@@ -61,7 +60,7 @@ class WorkflowRunner:
             with self.database.connect(write=True) as db:
                 status = db.execute("SELECT status FROM workflow_runs WHERE id=?", (run_id,)).fetchone()[0]
                 if status not in INCOMPLETE:
-                    return
+                    return False
                 outcome = self._outcome(db, run)
                 db.execute(
                     """UPDATE workflow_attempts SET status='interrupted', completed_at=?,
@@ -73,12 +72,12 @@ class WorkflowRunner:
                 ).fetchone()["attempts"]
                 if outcome != "ai":
                     self._block(db, run_id, outcome)
-                    return
+                    return True
                 if attempts >= MAX_ATTEMPTS:
                     checkpoint(db, run_id, "draft", {"provider_attempts": attempts},
                                status="failed", error="Attempt limit reached")
                     self._finish(db, run_id, "escalated", "provider_failure")
-                    return
+                    return True
                 attempt = attempts + 1
                 started = now()
                 db.execute("INSERT INTO workflow_attempts VALUES (?,?, 'running', ?, NULL, NULL)", (run_id, attempt, started))
@@ -94,12 +93,12 @@ class WorkflowRunner:
                     "SELECT status FROM workflow_attempts WHERE run_id=? AND attempt=?", (run_id, attempt)
                 ).fetchone()
                 if reservation["status"] != "running":
-                    return
+                    return False
                 outcome = self._outcome(db, run)
                 if outcome != "ai":
                     self._record_attempt(db, run_id, attempt, "blocked")
                     self._block(db, run_id, outcome)
-                    return
+                    return True
                 try:
                     draft = self.provider.draft(run["track"], run["body"], fail=bool(run["fail_provider"]))
                 except ProviderError as error:
@@ -110,7 +109,7 @@ class WorkflowRunner:
                 if self._outcome(db, run) != "ai":
                     self._record_attempt(db, run_id, attempt, "blocked")
                     self._block(db, run_id, "human_lock")
-                    return
+                    return True
                 db.execute("INSERT INTO messages(thread_id,event_id,kind,body,created_at) VALUES (?,?,'draft',?,?)",
                            (run["thread_id"], run["event_id"], draft.text, now()))
                 db.execute("INSERT INTO cost_ledger VALUES (?,?)", (run_id, draft.microdollars))
@@ -122,7 +121,7 @@ class WorkflowRunner:
                 self._record_attempt(db, run_id, attempt, "completed")
                 checkpoint(db, run_id, "draft", {"microdollars": draft.microdollars, "provider_attempts": attempt})
                 self._finish(db, run_id, "completed", "ai")
-                return
+                return True
 
     @staticmethod
     def _outcome(db, run):

@@ -195,6 +195,7 @@ class EventSpine:
 
     def telemetry(self):
         with self.database.connect() as db:
+            db.execute("BEGIN")
             counts = dict(db.execute("""SELECT
                 (SELECT COALESCE(SUM(microdollars),0)/1000000.0 FROM cost_ledger) AS cost_usd,
                 (SELECT COUNT(*) FROM workflow_runs WHERE finished_at IS NOT NULL AND decision!='human_lock') AS l0_eligible,

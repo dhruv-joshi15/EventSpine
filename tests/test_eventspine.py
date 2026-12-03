@@ -1,5 +1,6 @@
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from threading import Barrier, Event
 
 import pytest
@@ -395,3 +396,44 @@ def test_event_explorer_exposes_safe_delivery_metadata(workspace):
     assert "user@example.com" not in str(record)
     assert "body" not in record
     assert client.get("/events?limit=201").status_code == 422
+
+
+def test_recovery_rechecks_attempt_ownership_between_transactions(workspace, monkeypatch):
+    from app.database import Database
+    from app.workflow import WorkflowRunner
+
+    client, service, provider = workspace
+    paused = service.ingest(Inbound(**payload()), interrupt=True)
+    before = detail(client, paused)["runs"][0]["steps"][:5]
+    reserved = Event()
+    proceed = Event()
+    primary = service.database.connect
+    secondary = WorkflowRunner(Database(service.database.path), provider)
+    write_transactions = 0
+
+    @contextmanager
+    def pause_after_reservation(*, write=False):
+        nonlocal write_transactions
+        with primary(write=write) as db:
+            yield db
+        if write:
+            write_transactions += 1
+            if write_transactions == 2:
+                reserved.set()
+                assert proceed.wait(timeout=10)
+
+    monkeypatch.setattr(service.database, "connect", pause_after_reservation)
+    with ThreadPoolExecutor(max_workers=1) as workers:
+        first = workers.submit(service.runner.resume_incomplete_runs)
+        try:
+            assert reserved.wait(timeout=10)
+            assert secondary.resume_incomplete_runs() == [paused["run_id"]]
+        finally:
+            proceed.set()
+        assert first.result(timeout=10) == []
+
+    run = detail(client, paused)["runs"][0]
+    assert run["steps"][:5] == before
+    assert [attempt["status"] for attempt in run["attempts"]] == ["interrupted", "completed"]
+    assert provider.invocations == count(service, "cost_ledger") == 1
+    assert count(service, "messages") == 2
