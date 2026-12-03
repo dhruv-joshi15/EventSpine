@@ -166,9 +166,9 @@ function renderConversation({ thread, runs, messages }, selectionChanged) {
       ${message.kind === "draft" ? badge("Draft only", "violet") : ""}${run?.recovered_at && message.kind === "inbound" ? badge("Recovered", "green") : ""}${time(message.created_at)}</div>
       <p class="message">${esc(message.body)}</p>${checkpoint}</article>`;
   }).join("");
+  $("#reply-form").hidden = false;
   timeline.scrollTop = selectionChanged || nearEnd ? timeline.scrollHeight : scroll;
   if (focusedRun) timeline.querySelector(`[data-run-link="${CSS.escape(focusedRun)}"]`)?.focus({ preventScroll: true });
-  $("#reply-form").hidden = false;
 }
 const copyId = (id, label) => `<div class="id-line"><code>${esc(id)}</code><button class="icon-button" data-copy="${esc(id)}" aria-label="Copy ${label}" title="Copy ${label}">${icon("copy")}</button></div>`;
 const inspect = (heading, inner) => `<section class="inspect-section"><h3>${heading}</h3>${inner}</section>`;
