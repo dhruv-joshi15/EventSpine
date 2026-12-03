@@ -423,3 +423,7 @@ h1 { font-family: Georgia, serif; font-weight: 400; letter-spacing: -.055em; fon
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-delay: 0s !important; }
 }
+
+.architecture-stages [data-visited=true] { color: var(--green); border-color: #9cc5a164; background: #9cc5a111; }
+.execution-graph [data-recovered=true] button { animation: recovered-node .9s var(--ease) both; }
+@keyframes recovered-node { from { background: #38564a; box-shadow: 0 0 0 2px #9cc5a166; } }

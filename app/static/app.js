@@ -253,14 +253,19 @@ function runPicker(runs, run, id = "run-select") {
   ).join("")}</select>`;
 }
 function executionCanvas(run) {
-  const routeColor = run.decision === "ai" ? "violet" : run.decision === "human_lock" ? "amber" : "rose";
+  const gate = run.steps.find((step) => step.name === "pre_gate")?.result?.decision;
+  const routeColor = gate === "ai" ? "green" : gate === "human_lock" ? "amber" : "rose";
+  const changed = state.recoverySteps?.run === run.id ? state.recoverySteps.steps : [];
   return `<section class="execution-canvas" aria-label="Execution Canvas">
     <h3>Execution Canvas</h3>
     <ol class="execution-graph">${run.steps.map((step) =>
-      `<li style="--accent:var(--${statusColors[step.status] || "muted"})" data-status="${esc(step.status)}">
+      `<li style="--accent:var(--${statusColors[step.status] || "muted"})" data-status="${esc(step.status)}" data-recovered="${changed.includes(step.name)}">
         <button type="button" data-step-link="${esc(step.name)}"><strong>${esc(humanize(step.name))}</strong><small>${esc(step.status)} ${step.completed_at ? time(step.completed_at) : ""}</small></button>
-        ${step.name === "pre_gate" ? `<span class="execution-branch">${badge(humanize(run.decision), routeColor, "route")}</span>` : ""}
-        ${step.name === "draft" && run.attempts.length ? `<span class="execution-branch">${badge(`${run.attempts.length} provider attempts`, "gold", "repeat")}</span>` : ""}
+        ${step.name === "pre_gate" && gate ? `<span class="execution-branch">${badge(
+          gate === "ai" ? "Provider eligible" : humanize(gate), routeColor, "route")}</span>` : ""}
+        ${step.name === "finalize" && run.decision !== gate ? `<span class="execution-branch">${badge(
+          humanize(run.decision), statusColors[run.status], "route")}</span>` : ""}
+        ${step.name === "draft" && run.attempts.length ? `<span class="execution-branch">${badge(`${run.attempts.length} provider reservation${run.attempts.length === 1 ? "" : "s"}`, "gold", "repeat")}</span>` : ""}
       </li>`
     ).join("")}</ol>
   </section>`;
@@ -290,9 +295,9 @@ function workflowPanel(run, audit) {
         <small>Started ${time(step.started_at, true) || "—"} · Finished ${time(step.completed_at, true) || "—"}</small>
         ${step.error ? `<p class="notice">${esc(step.error)}</p>` : ""}
         ${step.result ? `<pre>${esc(JSON.stringify(step.result, null, 2))}</pre>` : ""}
-      </details><small>${step.name === "draft" ? `${run.attempts.length} provider attempt(s)` : time(step.completed_at)}</small>
+      </details><small>${step.name === "draft" ? `${run.attempts.length} provider reservation(s)` : time(step.completed_at)}</small>
     </li>`).join("")}</ol>
-    ${run.attempts.length ? inspect("Provider attempt history", run.attempts.map((attempt) =>
+    ${run.attempts.length ? inspect("Provider reservation history", run.attempts.map((attempt) =>
       `<p class="alias">#${attempt.attempt} · ${esc(attempt.status)} ${attempt.error ? `· ${esc(attempt.error)}` : ""}</p>`
     ).join("")) : ""}`;
 }
@@ -305,6 +310,7 @@ function securityPanel(run) {
     out_of_policy: "Payment card handling was routed to human review.",
     identity_review: "Conflicting identity links were held for review.",
     provider_failure: "Provider attempts exhausted the retry budget.",
+    thread_closed: "Closing the conversation suppressed pending provider work.",
   };
   return `<div class="inspect-section"><h3>Routing decision</h3>${badge(humanize(run.decision), run.decision === "ai" ? "green" : "amber")}
     <p class="alias">${esc(explanation[run.decision])}</p><p class="label">Provider attempts ${run.attempts.length} · ${cost(run.cost_usd)} simulated</p></div>
@@ -651,6 +657,10 @@ $("#resume").addEventListener("click", () => labAction(async () => {
   const [after, updated] = await Promise.all([api("/telemetry"), readRun()]);
   const committed = original?.steps.filter(({ completed_at }) => completed_at) ?? [];
   const unchanged = committed.filter((step) => JSON.stringify(step) === JSON.stringify(updated?.steps[step.ordinal]));
+  state.recoverySteps = original && updated?.recovered_at !== original.recovered_at ? {
+    run: updated.id,
+    steps: updated.steps.filter((step) => step.completed_at && !original.steps[step.ordinal].completed_at).map(({ name }) => name),
+  } : null;
   showLab(`<p><strong>Expected</strong> · Resume queued runs and preserve committed checkpoints.</p>
     <p><strong>Observed</strong> · ${data.resumed_run_ids.length} workflow(s) resumed.
     ${original ? `${unchanged.length} of ${committed.length} prior checkpoints unchanged.` : ""}</p>
@@ -672,7 +682,13 @@ const architectureStages = [
   ["control", "Operator Control", "Takeover suppresses queued and future drafts while incoming messages continue to persist."],
 ];
 function trackArchitecture(trackStats, compact = false) {
-  const active = state.detail?.thread.track;
+  const run = state.detail?.runs.find(({ id }) => id === state.run) ?? state.detail?.runs[0];
+  const active = run ? state.detail.thread.track : null;
+  const path = new Set(run?.steps.filter(({ completed_at }) => completed_at).map(({ name }) => name));
+  const visited = {
+    gate: path.has("idempotency"), identity: path.has("identity"), security: path.has("pre_gate"),
+    durable: path.has("triage"), control: run?.decision === "human_lock" || run?.decision === "thread_closed",
+  };
   return `<div class="architecture ${compact ? "compact-architecture" : ""}">
     <div class="architecture-tracks">${Object.entries(tracks).map(([key, [label, color, glyph]]) =>
       `<button class="architecture-track" data-track-link="${key}" style="--accent:var(--${color})">${icon(glyph)}<span><strong>${esc(label)}</strong>${compact ? "" : `<small>${trackStats[key]?.events ?? 0} accepted events</small>`}</span></button>`
@@ -685,8 +701,8 @@ function trackArchitecture(trackStats, compact = false) {
     </svg>
     <button class="architecture-engine" data-architecture="spine"><img alt="" src="/static/logo.svg" width="36" height="36"><strong>Unified Event Spine</strong></button>
   </div>${compact ? "" : `<div class="architecture-stages">${architectureStages.map(([id, label]) =>
-    `<button class="text-action" data-architecture="${id}">${esc(label)}</button>`
-  ).join("")}</div><p class="architecture-explanation" aria-live="polite">Select a stage to inspect its role.</p>`}`;
+    `<button class="text-action" data-architecture="${id}" data-visited="${Boolean(visited[id])}">${esc(label)}</button>`
+  ).join("")}</div><p class="architecture-explanation" aria-live="polite">${active ? `Highlighted stages reflect ${esc(run.event_id)} · ${esc(humanize(run.decision))}.` : "Select a stage to inspect its role."}</p>`}`;
 }
 
 function measureBars(values, format = String) {
