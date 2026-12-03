@@ -28,7 +28,7 @@ const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
 })[char]);
 const tracks = {
   contact_center: ["Contact Center", "cyan", "chat"],
-  sales_c2a: ["Sales & C2A", "violet", "crm"],
+  sales_c2a: ["Sales & C2A", "gold", "crm"],
   talent_intake: ["Talent OS", "green", "layers"],
 };
 const channels = { email: ["Email", "mail"], web_chat: ["Web chat", "chat"], crm_lead: ["CRM lead", "crm"] };
@@ -80,18 +80,39 @@ async function api(url, body, includeStatus = false) {
   }
   return includeStatus ? { data, status: response.status } : data;
 }
+function instrument(key) {
+  const drawings = {
+    cost_usd: '<circle class="track" cx="32" cy="32" r="28"/><circle class="detail" cx="32" cy="32" r="23" stroke-dasharray="1 4"/><path class="track" d="M4 32h56M32 4v56"/><path d="m32 21 11 11-11 11-11-11z"/><circle cx="32" cy="32" r="3" fill="currentColor"/>',
+    l0_percent: '<circle class="track" cx="32" cy="32" r="24" stroke-width="3"/><circle class="measure" cx="32" cy="32" r="24" pathLength="100" transform="rotate(-90 32 32)"/><circle class="detail" cx="32" cy="32" r="18" stroke-dasharray="1 4"/><path d="m34 22-9 12h7l-2 8 9-12h-7z"/>',
+    duplicates: '<path class="track" d="M6 48h52M6 32h52M6 16h52"/><rect class="detail" x="13" y="13" width="29" height="32" rx="7"/><rect x="22" y="20" width="29" height="32" rx="7"/><path d="M28 36h17"/>',
+    locked: '<path class="track" d="M32 4 57 18v28L32 60 7 46V18z"/><path class="detail" d="m32 10 19 11v22L32 54 13 43V21z"/><rect x="24" y="30" width="16" height="13" rx="3"/><path d="M28 30v-5a4 4 0 0 1 8 0v5m-4 5v3"/>',
+  };
+  return `<svg class="instrument" viewBox="0 0 64 64" aria-hidden="true">${drawings[key]}</svg>`;
+}
+
 function renderMetrics(stats) {
   const definitions = [
-    ["cost_usd", "Simulated LLM cost", "cost", "violet", cost, "Sum of committed simulated provider charges."],
+    ["cost_usd", "Simulated LLM cost", "cost", "gold", cost, "Sum of committed simulated provider charges."],
     ["l0_percent", "$0 L0 resolution", "bolt", "green", (v) => `${Number(v.toFixed(1))}%`, "Opt-outs and security or policy gates divided by finished unique events excluding human lock."],
     ["duplicates", "Duplicates dropped", "copy", "cyan", String, "Duplicate webhook deliveries rejected by event ID or idempotency key."],
     ["locked", "Human-locked threads", "lock", "amber", String, "Threads currently under human control."],
   ];
+  const captions = {
+    cost_usd: "Committed charges",
+    l0_percent: `${stats.l0_count} of ${stats.l0_eligible} eligible events`,
+    duplicates: "Rejected deliveries",
+    locked: "Operator in control",
+  };
   if (!$("#metrics").children.length) {
     $("#metrics").innerHTML = definitions.map(([key, label, glyph, color, , detail], index) =>
-      `<div class="metric" style="--index:${index};--accent:var(--${color})" title="${detail}"><div class="metric-icon">${icon(glyph)}</div><div><div class="metric-name">${label}</div><strong class="metric-value" id="metric-${key}">—</strong></div></div>`
+      `<div class="metric" style="--index:${index};--accent:var(--${color})" title="${detail}"><div><div class="metric-name">${icon(glyph)}${label}</div><strong class="metric-value" id="metric-${key}">—</strong><small class="metric-caption" id="caption-${key}"></small></div>${instrument(key)}</div>`
     ).join("");
   }
+  for (const [key, caption] of Object.entries(captions)) {
+    $(`#caption-${key}`).textContent = caption;
+  }
+  $(".instrument .measure").style.strokeDasharray = `${stats.l0_percent} 100`;
+  $(".instrument .measure").style.opacity = stats.l0_percent ? 1 : 0;
   $("#event-counter").textContent = `${stats.events} event${stats.events === 1 ? "" : "s"}`;
   for (const [key, , , , format] of definitions) {
     const value = stats[key];
