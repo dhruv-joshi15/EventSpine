@@ -318,7 +318,8 @@ def test_live_telemetry_excludes_duplicates_and_human_lock_from_l0(workspace):
     submit(client, "locked")
     stats = client.get("/telemetry").json()
     assert stats == dict(cost_usd=ai["cost_usd"], l0_eligible=2, l0_count=1, duplicates=1,
-                         locked=1, events=3, messages=5, runs=3, contacts=1, l0_percent=50)
+                         locked=1, events=3, messages=5, runs=3, contacts=1, l0_percent=50, threads=1, cost_entries=1,
+                         track_cost={"contact_center": round(ai["cost_usd"] * 1e6)})
 
 
 @pytest.mark.parametrize("changes", [
@@ -360,7 +361,7 @@ def test_insights_counts_committed_events_and_charges_by_track(workspace):
     ]
     assert {"decision": "opt_out", "status": "blocked", "events": 1} in insights["routes"]
     assert insights["reliability"] == {
-        "completed": 1, "interrupted": 0, "recovered": 0, "retries": 0, "exhausted": 0,
+        "completed": 1, "interrupted": 0, "recovered": 0, "retries": 0, "exhausted": 0, "aliases": 1, "contacts": 1, "reviews": 0,
     }
 
 
@@ -382,3 +383,15 @@ def test_close_suppresses_queued_drafts_and_new_delivery_reopens(workspace):
     assert old["steps"][5]["attempts"] == 0
     assert provider.invocations == count(service, "cost_ledger") == 1
     assert "sharing the invoice reference" in next(message["body"] for message in snapshot["messages"] if message["kind"] == "draft")
+
+
+def test_event_explorer_exposes_safe_delivery_metadata(workspace):
+    client, _, _ = workspace
+    event = submit(client, text="Contact me at user@example.com")
+    record, = client.get("/events?limit=1").json()
+    assert record["run_id"] == event["run_id"]
+    assert record["idempotency_key"] == "key-one"
+    assert record["security"]["redactions"]["EMAIL"] == 1
+    assert "user@example.com" not in str(record)
+    assert "body" not in record
+    assert client.get("/events?limit=201").status_code == 422

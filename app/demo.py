@@ -59,6 +59,9 @@ def scenario(service, name, options):
     if name == "identity":
         submit(elena("vip", email="Elena+vip@acme.com"))
         submit(elena("crm", track="sales_c2a", channel="crm_lead", crm_id="ACME-ELENA"))
+    elif name == "alias":
+        submit(elena("canonical"))
+        submit(elena("alias", email=f"elena+{tag}@acme.com", phone="+14155550132"))
     elif name == "conflict":
         submit(elena("owner"))
         submit(event(f"{tag}-other", "Samir Vale", "samir@acme.com", "I’d like a plan comparison.", crm_id="ACME-SAMIR"))

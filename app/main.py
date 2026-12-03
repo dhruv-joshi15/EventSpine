@@ -2,7 +2,7 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -87,6 +87,10 @@ def create_app(db_path: Path, *, seed_data=True, provider=None, plus_aliases=Tru
     @app.post("/threads/{thread_id}/reply")
     def reply(thread_id: str, message: Reply):
         return service.reply(thread_id, message.text)
+
+    @app.get("/events")
+    def events(limit: int = Query(50, ge=1, le=200)):
+        return service.events(limit)
 
     @app.get("/telemetry")
     def telemetry():

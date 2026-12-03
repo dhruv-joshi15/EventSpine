@@ -13,22 +13,24 @@
   <header class="topbar">
     <a class="brand" href="/" aria-label="EventSpine home">
       <img src="/static/logo.svg" width="37" height="37" alt="">
-      <span><strong>EventSpine</strong><small>Unified Intelligence &amp; Orchestration Platform</small></span>
+      <span><strong>EventSpine</strong><small>Event orchestration</small></span>
     </a>
-    <div class="top-actions">
-      <span class="environment"><span class="live-dot"></span>Offline engine</span>
-      <span class="provider" id="home-provider">Mock LLM</span>
-      <button class="button" id="open-insights" type="button"><span data-icon="route"></span> Insights</button>
-      <button class="button lab-open" id="open-lab">Demo Lab</button>
-    </div>
+    <nav class="mode-nav" aria-label="Workspaces">
+      <button id="open-inbox" aria-current="page">Operator Inbox</button>
+      <button id="open-execution">Execution Canvas</button>
+      <button id="open-insights">Intelligence</button>
+      <button id="open-events">Event Explorer</button>
+      <button id="open-lab">Demo Lab</button>
+    </nav>
+    <span class="environment"><span class="live-dot"></span> Offline engine</span>
   </header>
   <main class="shell">
     <section class="overview" aria-labelledby="workspace-title">
-      <div class="breadcrumb"><span data-icon="layers"></span> Workspace <span class="slash">/</span> <span>Operator console</span></div>
       <div class="workspace-heading">
-        <div><h1 id="workspace-title">Operator Inbox</h1><p>Triage conversations and inspect how each event was routed.</p></div>
-        <div class="workspace-meta"><span class="live-dot"></span><span>LOCAL DEMO</span><span class="slash">/</span><span id="event-counter">— events</span></div>
+        <div><h1 id="workspace-title" tabindex="-1">Operator Inbox</h1><p>Triage conversations and inspect how each event was routed.</p></div>
+        <div id="compact-architecture"></div>
       </div>
+      <span id="event-counter" class="event-counter">— events</span>
       <div class="metrics" id="metrics" aria-label="Live telemetry"></div>
     </section>
     <section class="workspace" aria-label="Inbox workspace">
@@ -38,7 +40,7 @@
           <label class="search"><span data-icon="search"></span><input id="search" type="search" placeholder="Search conversations" aria-label="Search conversations"><kbd>/</kbd></label>
           <div class="filters">
             <select id="track" aria-label="Filter by track"><option value="">All tracks</option><option value="contact_center">Contact Center</option><option value="sales_c2a">Sales &amp; C2A</option><option value="talent_intake">Talent OS</option></select>
-            <select id="status" aria-label="Filter by status"><option value="">All statuses</option><option value="AI_DRAFTED">AI drafted</option><option value="HUMAN_LOCKED">Human locked</option><option value="escalated">Escalated</option><option value="TRIAGED">Triaged</option><option value="NEW">New</option></select>
+            <select id="status" aria-label="Filter by status"><option value="">All statuses</option><option value="AI_DRAFTED">AI drafted</option><option value="HUMAN_LOCKED">Human locked</option><option value="escalated">Escalated</option><option value="TRIAGED">Triaged</option><option value="NEW">New</option><option value="CLOSED">Closed</option></select>
           </div>
         </div>
         <nav id="thread-list" class="thread-list" aria-label="Conversations"><p class="empty">Loading conversations…</p></nav>
@@ -66,6 +68,14 @@
     </section>
     <footer class="footer"><span><span data-icon="database"></span> SQLite event store <span class="slash">/</span> Durable checkpoints</span><a href="/docs">API reference <span aria-hidden="true">↗</span></a></footer>
   </main>
+  <dialog id="execution" class="workspace-dialog" aria-labelledby="execution-title">
+    <div class="lab-top"><div><h2 id="execution-title">Execution Canvas</h2><p id="execution-context"></p></div><form method="dialog"><button class="icon-button" aria-label="Close Execution Canvas" data-icon="close"></button></form></div>
+    <div id="execution-content" class="mode-content"></div>
+  </dialog>
+  <dialog id="events" class="workspace-dialog" aria-labelledby="events-title">
+    <div class="lab-top"><div><h2 id="events-title">Event Explorer</h2><p>Latest 50 accepted deliveries</p></div><form method="dialog"><button class="icon-button" aria-label="Close Event Explorer" data-icon="close"></button></form></div>
+    <div id="events-content" class="mode-content"></div>
+  </dialog>
   <dialog id="insights" aria-labelledby="insights-title">
     <div class="lab-top">
       <div><h2 id="insights-title">Orchestration Insights</h2><p>Event volume, routing, and reliability from the local event store.</p></div>

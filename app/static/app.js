@@ -33,7 +33,7 @@ const tracks = {
 };
 const channels = { email: ["Email", "mail"], web_chat: ["Web chat", "chat"], crm_lead: ["CRM lead", "crm"] };
 const labels = {
-  AI_DRAFTED: "AI drafted", HUMAN_LOCKED: "Human locked", TRIAGED: "Triaged", NEW: "New",
+  AI_DRAFTED: "AI drafted", HUMAN_LOCKED: "Human locked", TRIAGED: "Triaged", NEW: "New", CLOSED: "Closed", thread_closed: "Stopped by conversation closure",
   ai: "AI draft", opt_out: "Opt-out", out_of_policy: "Outside policy", identity_review: "Identity review",
   human_lock: "AI blocked by human lock", injection: "Injection blocked", provider_failure: "Provider failure",
   received: "Event received", idempotency: "Idempotency verified", identity: "Identity reconciled",
@@ -44,7 +44,7 @@ const badge = (label, color = "soft", glyph = "") => `<span class="badge" style=
 const labelsForTrack = (key) => badge(...tracks[key]);
 const channelBadge = (key) => badge(channels[key][0], "soft", channels[key][1]);
 const statusBadge = (thread) => thread.human_locked ? badge("Human locked", "amber", "lock")
-  : thread.run_status === "escalated" ? badge("Escalated", "rose") : badge(labels[thread.status] || thread.status);
+  : thread.status !== "CLOSED" && thread.run_status === "escalated" ? badge("Escalated", "rose") : badge(labels[thread.status] || thread.status);
 const cost = (value) => value ? `$${value.toFixed(6)}` : "$0.00";
 const humanize = (value) => labels[value] || value;
 const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
@@ -101,7 +101,7 @@ function renderMetrics(stats) {
     cost_usd: "Committed charges",
     l0_percent: `${stats.l0_count} of ${stats.l0_eligible} eligible events`,
     duplicates: "Rejected deliveries",
-    locked: "Operator in control",
+    locked: `${stats.locked} of ${stats.threads} conversations`,
   };
   if (!$("#metrics").children.length) {
     $("#metrics").innerHTML = definitions.map(([key, label, glyph, color, , detail], index) =>
@@ -111,6 +111,13 @@ function renderMetrics(stats) {
   for (const [key, caption] of Object.entries(captions)) {
     $(`#caption-${key}`).textContent = caption;
   }
+  const total = Object.values(stats.track_cost).reduce((sum, amount) => sum + amount, 0);
+  const bar = Object.entries(tracks).map(([key, [label, color]]) => {
+    const amount = stats.track_cost[key] ?? 0;
+    return `<span title="${esc(label)} · ${cost(amount / 1e6)} simulated" style="flex:${amount};background:var(--${color})"></span>`;
+  }).join("");
+  $("#caption-cost_usd").innerHTML = total ? `<span class="metric-distribution">${bar}</span>` : "Committed charges";
+  $("#caption-locked").innerHTML += `<span class="metric-distribution"><span style="flex:${stats.locked};background:var(--amber)"></span><span style="flex:${stats.threads - stats.locked}"></span></span>`;
   $(".instrument .measure").style.strokeDasharray = `${stats.l0_percent} 100`;
   $(".instrument .measure").style.opacity = stats.l0_percent ? 1 : 0;
   $("#event-counter").textContent = `${stats.events} event${stats.events === 1 ? "" : "s"}`;
@@ -163,9 +170,9 @@ function renderConversation({ thread, runs, messages }, selectionChanged) {
   header.innerHTML = `
     <div class="conversation-title">${avatar(thread)}
       <div class="conversation-name"><h2 tabindex="-1">${esc(thread.name)}</h2><small>${esc(thread.contact_id)}</small></div>
-      <button class="button" id="lock-button">${icon(thread.human_locked ? "unlock" : "lock")}${thread.human_locked ? "Release control" : "Take over"}</button>
+      <button class="button" id="lock-button" ${thread.status === "CLOSED" ? "disabled" : ""}>${icon(thread.human_locked ? "unlock" : "lock")}${thread.human_locked ? "Release control" : "Take over"}</button>
     </div>
-    <div class="heading-tags">${labelsForTrack(thread.track)}${channelBadge(thread.channel)}${statusBadge({ ...thread, run_status: runs[0]?.status })}</div>
+    <div class="heading-tags">${thread.status !== "CLOSED" ? `<button class="text-action" id="close-thread">Close conversation</button>` : ""}${labelsForTrack(thread.track)}${channelBadge(thread.channel)}${statusBadge({ ...thread, run_status: runs[0]?.status })}</div>
     ${thread.human_locked ? `<p class="lock-note">${icon("lock")} Human control active — automated AI execution is suspended.</p>` : ""}`;
   if (lockFocused) $("#lock-button").focus({ preventScroll: true });
   const timeline = $("#timeline");
@@ -179,10 +186,11 @@ function renderConversation({ thread, runs, messages }, selectionChanged) {
     const glyph = message.kind === "draft" ? "spark" : message.kind === "operator" ? "send" : channels[run?.channel || thread.channel][1];
     let checkpoint = "";
     if (message.kind === "inbound" && run) {
-      const count = run.steps.filter((step) => step.status !== "pending").length;
+      const count = run.steps.filter((step) => step.completed_at).length;
       const route = run.status === "interrupted" ? "Worker interrupted" : humanize(run.decision);
       checkpoint = `<button class="checkpoint-button" data-run-link="${esc(run.id)}">${icon("route")} ${esc(route)} · ${count}/${run.steps.length} checkpoints · ${cost(run.cost_usd)} simulated ${icon("arrow")}</button>`;
     }
+    if (message.kind === "draft" && run) checkpoint = `<button class="checkpoint-button" data-run-link="${esc(run.id)}">${icon("route")} Inspect execution ${icon("arrow")}</button>`;
     return `<article class="turn ${esc(message.kind)}"><div class="timeline-meta">${icon(glyph)}<strong>${esc(title)}</strong>
       ${message.kind === "draft" ? badge("Draft only", "violet") : ""}${run?.recovered_at && message.kind === "inbound" ? badge("Recovered", "green") : ""}${time(message.created_at)}</div>
       <p class="message">${esc(message.body)}</p>${checkpoint}</article>`;
@@ -195,14 +203,16 @@ const copyId = (id, label) => `<div class="id-line"><code>${esc(id)}</code><butt
 const inspect = (heading, inner) => `<section class="inspect-section"><h3>${heading}</h3>${inner}</section>`;
 const identityCounts = new Map();
 function identityGraph(thread, aliases, linkedThreads) {
+  const associatedTracks = new Set(linkedThreads.map((item) => item.track));
   const groups = [
+    ["tracks", "Tracks", "layers", "cyan", 76, 21],
     ["email", "Email", "mail", "cyan", 50, 14],
     ["phone", "Phone", "phone", "green", 81, 50],
     ["crm", "CRM", "crm", "violet", 50, 86],
     ["threads", "Threads", "chat", "gold", 19, 50],
   ].map(([key, label, glyph, color, x, y]) => ({
     key, label, glyph, color, x, y,
-    count: key === "threads" ? linkedThreads.length : aliases.filter(({ kind }) => kind === key).length,
+    count: key === "tracks" ? associatedTracks.size : key === "threads" ? linkedThreads.length : aliases.filter(({ kind }) => kind === key).length,
   })).filter(({ count }) => count);
   const previous = identityCounts.get(thread.contact_id);
   identityCounts.set(thread.contact_id, new Map(groups.map(({ key, count }) => [key, count])));
@@ -210,14 +220,14 @@ function identityGraph(thread, aliases, linkedThreads) {
     <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><ellipse cx="50" cy="50" rx="31" ry="36"/><ellipse cx="50" cy="50" rx="38" ry="44"/>
       ${groups.map(({ key, count, color, x, y }) => `<line data-new="${Boolean(previous && count > (previous.get(key) ?? 0))}" x1="50" y1="50" x2="${x}" y2="${y}" style="--accent:var(--${color})"/>`).join("")}
     </svg>
-    <div class="constellation-core">${avatar(thread)}</div>
+    <button class="constellation-core" data-inspect-target="canonical-contact" aria-label="Canonical contact">${avatar(thread)}</button>
     ${groups.map(({ key, label, glyph, color, x, y, count }) => `<button class="constellation-node" data-inspect-target="identity-${key}" style="--x:${x}%;--y:${y}%;--accent:var(--${color})" aria-label="${label}, ${count} linked">${icon(glyph)}<span>${label} · ${count}</span></button>`).join("")}
   </div>`;
 }
 function contactPanel({ aliases, audit, associations, thread }) {
   const linkedThreads = state.threads.filter((item) => item.contact_id === thread.contact_id);
   const groups = [["email", "Email aliases", "mail"], ["phone", "Phone aliases", "phone"], ["crm", "CRM identifiers", "crm"]];
-  return `<div class="profile">${avatar(thread)}<div><h3>${esc(thread.name)}</h3><small>Canonical contact</small></div></div>
+  return `<div class="profile">${avatar(thread)}<div><h3 id="canonical-contact" tabindex="-1">${esc(thread.name)}</h3><small>Canonical contact</small></div></div>
     ${identityGraph(thread, aliases, linkedThreads)}
     ${copyId(thread.contact_id, "contact ID")}
     ${audit.some((entry) => entry.review) ? '<div class="notice">Identity review required. See Audit.</div>' : ""}
@@ -228,7 +238,7 @@ function contactPanel({ aliases, audit, associations, thread }) {
     ${inspect('<span id="identity-threads" tabindex="-1">Linked threads</span>', linkedThreads.map((item) =>
       `<button class="identity-thread" data-identity-thread="${esc(item.id)}" ${item.id === thread.id ? 'aria-current="true"' : ""}>${labelsForTrack(item.track)}<span>${esc(item.conversation)}</span></button>`
     ).join(""))}
-    ${inspect("Associated tracks and channels", `<div class="tag-group">${associations.map((item) => labelsForTrack(item.track) + channelBadge(item.channel)).join("")}</div>`)}`;
+    ${inspect('<span id="identity-tracks" tabindex="-1">Associated tracks and channels</span>',  `<div class="tag-group">${associations.map((item) => labelsForTrack(item.track) + channelBadge(item.channel)).join("")}</div>`)}`;
 }
 function auditPanel(entries) {
   return entries.length ? entries.map((entry) => `<article class="audit-entry">
@@ -237,8 +247,8 @@ function auditPanel(entries) {
     ${entry.proposed ? `<div>Proposed <code>${esc(entry.proposed)}</code></div>` : ""}${time(entry.created_at, true)}
     </article>`).join("") : '<p class="empty">No reconciliation changes for this contact.</p>';
 }
-function runPicker(runs, run) {
-  return `<label class="label" for="run-select">Inbound event</label><select id="run-select">${runs.map((item) =>
+function runPicker(runs, run, id = "run-select") {
+  return `<label class="label" for="${id}">Inbound event</label><select id="${id}">${runs.map((item) =>
     `<option value="${esc(item.id)}" ${item.id === run.id ? "selected" : ""}>${esc(item.event_id)}</option>`
   ).join("")}</select>`;
 }
@@ -248,7 +258,7 @@ function executionCanvas(run) {
     <h3>Execution Canvas</h3>
     <ol class="execution-graph">${run.steps.map((step) =>
       `<li style="--accent:var(--${statusColors[step.status] || "muted"})" data-status="${esc(step.status)}">
-        <button type="button" data-step-link="${esc(step.name)}"><strong>${esc(humanize(step.name))}</strong><small>${esc(step.status)}</small></button>
+        <button type="button" data-step-link="${esc(step.name)}"><strong>${esc(humanize(step.name))}</strong><small>${esc(step.status)} ${step.completed_at ? time(step.completed_at) : ""}</small></button>
         ${step.name === "pre_gate" ? `<span class="execution-branch">${badge(humanize(run.decision), routeColor, "route")}</span>` : ""}
         ${step.name === "draft" && run.attempts.length ? `<span class="execution-branch">${badge(`${run.attempts.length} provider attempts`, "gold", "repeat")}</span>` : ""}
       </li>`
@@ -273,7 +283,7 @@ function workflowPanel(run, audit) {
   return `<div class="id-line">${badge(run.status, statusColors[run.status])}<span class="label">${cost(run.cost_usd)} simulated</span></div>
     ${copyId(run.id, "workflow run ID")}
     ${run.recovered_at ? `<p class="notice">Resumed ${time(run.recovered_at, true)}</p>` : ""}
-    ${run.status === "interrupted" ? '<p class="notice">Paused at triage. Resume in Demo Lab.</p>' : ""}
+    ${run.status === "interrupted" ? '<p class="notice">Worker interrupted. Resume in Demo Lab.</p>' : ""}
     ${executionCanvas(run)}${eventHistory(run, audit)}
     <ol class="step-list">${run.steps.map((step) => `<li class="step" style="--accent:var(--${statusColors[step.status] || "muted"})" data-active="${["running", "retrying"].includes(step.status)}">
       <details data-step="${esc(step.name)}"><summary><strong>${esc(humanize(step.name))}</strong> ${esc(step.status)}</summary>
@@ -359,6 +369,8 @@ async function refresh({ choose = null, tab = null, run = null } = {}) {
   if (run) state.run = run;
   if (tab) state.tab = tab;
   renderMetrics(stats);
+  if (updateDetail || !$("#compact-architecture").children.length) $("#compact-architecture").innerHTML = trackArchitecture({}, true);
+  if ($("#execution").open && updateDetail) renderExecution();
   if (updateList) renderThreads();
   if (detail && updateDetail) renderConversation(detail, changed);
   if (!detail) {
@@ -371,6 +383,24 @@ async function perform(action) {
   try { await action(); } catch (error) { toast(error.message, true); }
 }
 
+$("#open-inbox").addEventListener("click", () => $("#workspace-title").focus());
+$("#conversation-heading").addEventListener("click", (event) => {
+  if (!event.target.closest("#close-thread") || lockBusy) return;
+  const button = event.target.closest("#close-thread");
+  const id = state.selected;
+  lockBusy = true;
+  button.disabled = true;
+  perform(async () => {
+    try {
+      await api(`/threads/${encodeURIComponent(id)}/close`, {});
+      await refresh();
+      toast("Conversation closed. A new inbound event will reopen it.");
+    } finally {
+      lockBusy = false;
+      button.disabled = false;
+    }
+  });
+});
 for (const slot of document.querySelectorAll("[data-icon]")) slot.innerHTML = icon(slot.dataset.icon);
 $("#open-lab").insertAdjacentHTML("afterbegin", icon("flask"));
 $("#send").insertAdjacentHTML("afterbegin", icon("send"));
@@ -413,13 +443,7 @@ $("#conversation-heading").addEventListener("click", (event) => {
 $("#timeline").addEventListener("click", (event) => {
   const run = event.target.closest("[data-run-link]")?.dataset.runLink;
   if (!run) return;
-  state.run = run;
-  state.tab = "workflow";
-  renderInspector();
-  if (window.matchMedia("(max-width: 1000px)").matches) {
-    setInspectorExpanded(true);
-    $("#inspector").scrollIntoView({ block: "nearest" });
-  }
+  openExecution(run);
 });
 $("#tabs").addEventListener("click", (event) => {
   const button = event.target.closest("[data-tab]");
@@ -505,6 +529,7 @@ const scenarios = [
   ["duplicate-id", "Replay event ID", "Reuse the ID with a different key.", "copy", "workflow"],
   ["duplicate-key", "Replay delivery key", "Reuse the key with a different ID.", "repeat", "workflow"],
   ["identity", "Cross-channel identity", "Link email variants and a CRM ID.", "route", "contact"],
+  ["alias", "Alias reconciliation", "Attach a new plus-address and phone to a canonical contact.", "route", "contact"],
   ["conflict", "Identity conflict", "Hold conflicting identifiers for review.", "scan", "audit"],
   ["pii", "PII masking", "Mask synthetic email, phone and card data.", "shield", "security"],
   ["injection", "Injection pre-gate", "Block a known instruction override.", "shield", "security"],
@@ -513,8 +538,18 @@ const scenarios = [
   ["locked", "Human takeover", "Lock a demo thread and send a follow-up.", "lock", "workflow"],
   ["retry", "Retry exhaustion", "Fail the provider three times.", "repeat", "workflow"],
 ];
-$("#scenarios").innerHTML = scenarios.map(([id, title, subtitle, glyph]) =>
-  `<button class="scenario" type="button" data-scenario="${id}">${icon(glyph)}<strong>${title}</strong><small>${subtitle}</small></button>`
+const scenarioGroups = [
+  ["Event integrity", ["normal", "duplicate-id", "duplicate-key"]],
+  ["Identity intelligence", ["identity", "alias", "conflict"]],
+  ["Security and cost", ["pii", "injection", "opt-out"]],
+  ["Durable execution", ["crash", "retry"]],
+  ["Human control", ["locked"]],
+];
+$("#scenarios").innerHTML = scenarioGroups.map(([group, ids]) =>
+  `<section><h3>${group}</h3><div>${ids.map((id) => {
+    const [, title, subtitle, glyph] = scenarios.find(([key]) => key === id);
+    return `<button class="scenario" type="button" data-scenario="${id}">${icon(glyph)}<strong>${title}</strong><small>${subtitle}</small></button>`;
+  }).join("")}</div></section>`
 ).join("");
 $("#open-lab").addEventListener("click", () => $("#lab").showModal());
 $("#close-lab").addEventListener("click", () => $("#lab").close());
@@ -555,8 +590,14 @@ async function webhookScenario(id) {
   deliveries.push(await deliver({ ...state.labReplay, [key]: `replay-${token}` }));
   return { deliveries, before, after: await api("/telemetry") };
 }
+function evidence(before, after) {
+  return `<dl class="evidence">${[["messages", "Messages"], ["runs", "Workflow runs"],
+    ["cost_entries", "Cost entries"], ["duplicates", "Duplicates dropped"], ["locked", "Human locked"]].map(([key, title]) =>
+    `<div><dt>${title}</dt><dd>${before[key]} → ${after[key]}</dd></div>`).join("")}</dl>`;
+}
 function runScenario(id) {
   labAction(async () => {
+    const before = await api("/telemetry");
     const body = id === "released" ? { thread_id: state.labLocked } : {};
     const directWebhook = id === "normal" || id.startsWith("duplicate");
     const { data, status } = directWebhook ? { data: await webhookScenario(id) }
@@ -564,7 +605,7 @@ function runScenario(id) {
     const last = data.deliveries.at(-1);
     const result = last.response;
     if (id === "locked") state.labLocked = result.thread_id;
-    if (id === "crash") state.labInterrupted = result.thread_id;
+    if (id === "crash") state.labInterrupted = { thread: result.thread_id, run: result.run_id };
     if (id === "released") state.labLocked = null;
     const tab = scenarios.find(([key]) => key === id)?.[4] || "workflow";
     await refresh({ choose: result.thread_id, tab, run: result.run_id });
@@ -573,7 +614,13 @@ function runScenario(id) {
       : result.status === "interrupted" ? "Interrupted after triage" : humanize(result.decision);
     const identity = id === "identity" && data.deliveries.every(({ response }) => response.contact_id === result.contact_id)
       ? "<p>Both deliveries resolved to the same canonical contact.</p>" : "";
-    showLab(`<strong>HTTP ${last.http_status ?? status} · ${esc(outcome)} · ${cost(result.cost_usd)} simulated</strong>${identity}`, data);
+    const after = await api("/telemetry");
+    const expected = scenarios.find(([key]) => key === id)?.[2] ?? "Release control and route a new follow-up normally.";
+    showLab(`<p><strong>Expected</strong> · ${esc(expected)}</p>
+      <p><strong>Observed</strong> · HTTP ${last.http_status ?? status} · ${esc(outcome)} · ${cost(result.cost_usd)} simulated</p>
+      ${identity}${evidence(data.before ?? before, data.after ?? after)}
+      <button class="button" data-lab-run="${esc(result.run_id)}">Inspect workflow</button>
+      ${["identity", "alias", "conflict"].includes(id) ? '<button class="button" data-lab-identity>Inspect identity</button>' : ""}`, data);
   });
 }
 $("#scenarios").addEventListener("click", (event) => {
@@ -581,10 +628,34 @@ $("#scenarios").addEventListener("click", (event) => {
   if (id) runScenario(id);
 });
 $("#released").addEventListener("click", () => runScenario("released"));
+$("#lab-result").addEventListener("click", (event) => {
+  const run = event.target.closest("[data-lab-run]");
+  if (run) {
+    $("#lab").close();
+    openExecution(run.dataset.labRun);
+  }
+  if (event.target.closest("[data-lab-identity]")) {
+    $("#lab").close();
+    setInspectorExpanded(true);
+    $("#inspector-content").focus();
+  }
+});
 $("#resume").addEventListener("click", () => labAction(async () => {
+  const target = state.labInterrupted;
+  const readRun = async () => target
+    ? (await api(`/threads/${encodeURIComponent(target.thread)}`)).runs.find(({ id }) => id === target.run)
+    : null;
+  const [before, original] = await Promise.all([api("/telemetry"), readRun()]);
   const data = await api("/demo/resume", {});
-  await refresh({ choose: state.labInterrupted, tab: "workflow" });
-  showLab(`<strong>Resumed ${data.resumed_run_ids.length} workflow(s)</strong>`, data);
+  await refresh({ choose: target?.thread, run: target?.run, tab: "workflow" });
+  const [after, updated] = await Promise.all([api("/telemetry"), readRun()]);
+  const committed = original?.steps.filter(({ completed_at }) => completed_at) ?? [];
+  const unchanged = committed.filter((step) => JSON.stringify(step) === JSON.stringify(updated?.steps[step.ordinal]));
+  showLab(`<p><strong>Expected</strong> · Resume queued runs and preserve committed checkpoints.</p>
+    <p><strong>Observed</strong> · ${data.resumed_run_ids.length} workflow(s) resumed.
+    ${original ? `${unchanged.length} of ${committed.length} prior checkpoints unchanged.` : ""}</p>
+    ${evidence(before, after)}
+    ${updated ? `<button class="button" data-lab-run="${esc(updated.id)}">Inspect workflow</button>` : ""}`, data);
 }));
 
 perform(refresh);
@@ -593,19 +664,29 @@ setInterval(() => {
   if (!document.hidden && !state.labBusy && !lockBusy && !sending) refresh().catch(() => {});
 }, 8000);
 
-function trackArchitecture(trackStats) {
-  return `<div class="architecture">
+const architectureStages = [
+  ["gate", "Idempotency Gate", "Rejects a repeat event ID or idempotency key before creating a message or run."],
+  ["identity", "Identity Reconciliation", "Links known email, phone and CRM identifiers to a canonical contact. Conflicts are recorded for review."],
+  ["security", "Security Pre-Gate", "Masks recognized PII and resolves deterministic routes before model access."],
+  ["durable", "Durable Workflow", "Commits checkpoints, tracks provider attempts and resumes interrupted runs."],
+  ["control", "Operator Control", "Takeover suppresses queued and future drafts while incoming messages continue to persist."],
+];
+function trackArchitecture(trackStats, compact = false) {
+  const active = state.detail?.thread.track;
+  return `<div class="architecture ${compact ? "compact-architecture" : ""}">
     <div class="architecture-tracks">${Object.entries(tracks).map(([key, [label, color, glyph]]) =>
-      `<button class="architecture-track" data-track-link="${key}" style="--accent:var(--${color})">${icon(glyph)}<span><strong>${esc(label)}</strong><small>${trackStats[key]?.events ?? 0} events</small></span>${icon("arrow")}</button>`
+      `<button class="architecture-track" data-track-link="${key}" style="--accent:var(--${color})">${icon(glyph)}<span><strong>${esc(label)}</strong>${compact ? "" : `<small>${trackStats[key]?.events ?? 0} accepted events</small>`}</span></button>`
     ).join("")}</div>
-    <svg viewBox="0 0 130 150" preserveAspectRatio="none" aria-hidden="true">
+    <svg viewBox="0 0 140 150" preserveAspectRatio="none" aria-hidden="true">
       ${Object.entries(tracks).map(([key, [, color]], index) => {
-        const path = `M0 ${25 + index * 50} C70 ${25 + index * 50}, 60 75, 130 75`;
-        return `<path class="architecture-path" d="${path}" style="--accent:var(--${color})"/>${trackStats[key]?.events ? `<path class="architecture-flow" d="${path}" style="--accent:var(--${color})"/>` : ""}`;
+        const path = `M0 ${25 + index * 50} C70 ${25 + index * 50}, 65 75, 140 75`;
+        return `<path class="architecture-path ${active === key ? "selected-path" : ""}" d="${path}" style="--accent:var(--${color})"/>`;
       }).join("")}
     </svg>
-    <div class="architecture-engine"><img alt="" src="/static/logo.svg" width="48" height="48"><strong>EventSpine</strong><small>Orchestration engine</small></div>
-  </div>`;
+    <button class="architecture-engine" data-architecture="spine"><img alt="" src="/static/logo.svg" width="36" height="36"><strong>Unified Event Spine</strong></button>
+  </div>${compact ? "" : `<div class="architecture-stages">${architectureStages.map(([id, label]) =>
+    `<button class="text-action" data-architecture="${id}">${esc(label)}</button>`
+  ).join("")}</div><p class="architecture-explanation" aria-live="polite">Select a stage to inspect its role.</p>`}`;
 }
 
 function measureBars(values, format = String) {
@@ -623,20 +704,26 @@ function renderInsights({ tracks: records, routes, reliability }) {
     ["AI-assisted", count(({ status, decision }) => status === "completed" && decision === "ai"), "violet"],
     ["L0 decisions", records.reduce((sum, record) => sum + record.l0, 0), "green"],
     ["Human-blocked", count(({ decision }) => decision === "human_lock"), "amber"],
-    ["Escalated outside L0", count(({ status, decision }) => status === "escalated" && !["opt_out", "injection", "out_of_policy"].includes(decision)), "rose"],
+    ["Escalated", count(({ status }) => status === "escalated"), "rose"],
     ["In flight or interrupted", count(pending), "cyan"],
   ];
   $("#insights-content").innerHTML = `
-    <section class="insight-panel"><h3>Unified Event Spine</h3>${trackArchitecture(trackStats)}</section>
+    <section class="insight-panel"><h3>Unified Event Architecture</h3>${trackArchitecture(trackStats)}</section>
     <div class="intelligence-grid">
+      <section class="insight-panel"><h3>Accepted inbound events</h3>${measureBars(Object.entries(tracks).map(([key, [label, color]]) =>
+        [label, trackStats[key]?.events ?? 0, color]))}</section>
       <section class="insight-panel"><h3>Cost intelligence</h3><p>Committed simulated charges by track</p>
         ${measureBars(Object.entries(tracks).map(([key, [label, color]]) => [label, trackStats[key]?.microdollars ?? 0, color]), (value) => cost(value / 1e6))}
         <p class="insight-note">${routing[1][1]} deterministic L0 decisions incurred $0 in provider charges.</p></section>
-      <section class="insight-panel"><h3>Routing intelligence</h3><p>Workflow runs by routing outcome</p>${measureBars(routing)}</section>
-      <section class="insight-panel"><h3>Reliability intelligence</h3><p>Run states and retry history</p>${measureBars([
+      <section class="insight-panel"><h3>Routing intelligence</h3><p>Workflow runs by outcome · escalation can overlap L0</p>${measureBars(routing)}</section>
+      <section class="insight-panel"><h3>Reliability intelligence</h3><p>Run states and retry activity · categories can overlap</p>${measureBars([
         ["Completed", reliability.completed, "green"], ["Currently interrupted", reliability.interrupted, "amber"],
         ["Recovered", reliability.recovered, "cyan"], ["Retry attempts", reliability.retries, "gold"],
         ["Retry budget exhausted", reliability.exhausted, "rose"],
+      ])}</section>
+      <section class="insight-panel"><h3>Identity intelligence</h3>${measureBars([
+        ["Canonical contacts", reliability.contacts, "cyan"], ["Persisted aliases", reliability.aliases, "green"],
+        ["Audit entries requiring review", reliability.reviews, "rose"],
       ])}</section>
     </div>`;
 }
@@ -652,6 +739,10 @@ $("#open-insights").addEventListener("click", async () => {
   }
 });
 $("#insights-content").addEventListener("click", (event) => {
+  const node = event.target.closest("[data-architecture]")?.dataset.architecture;
+  if (node) $(".architecture-explanation").textContent = node === "spine"
+    ? "The three business tracks share ingestion, identity, workflow and operator controls in a single event store."
+    : architectureStages.find(([id]) => id === node)[2];
   const track = event.target.closest("[data-track-link]")?.dataset.trackLink;
   if (!track) return;
   $("#track").value = track;
@@ -660,4 +751,95 @@ $("#insights-content").addEventListener("click", (event) => {
   renderThreads();
   $("#insights").close();
   $("#track").focus();
+});
+
+function renderExecution() {
+  const content = $("#execution-content");
+  const { runs = [], audit = [], thread } = state.detail ?? {};
+  const run = runs.find(({ id }) => id === state.run) ?? runs[0];
+  const openSteps = [...content.querySelectorAll("details[open]")].map((item) => item.dataset.step);
+  const focused = document.activeElement?.id === "canvas-run";
+  $("#execution-context").textContent = thread ? `${thread.name} · ${tracks[thread.track][0]}` : "Select a conversation in the Operator Inbox.";
+  if (!run) {
+    content.innerHTML = '<p class="empty">No persisted workflow for this conversation.</p>';
+    return;
+  }
+  const last = run.steps.filter((step) => step.completed_at).at(-1);
+  content.innerHTML = `<div class="canvas-picker">${runPicker(runs, run, "canvas-run")}
+    <small>Last committed checkpoint · ${esc(humanize(last?.name ?? "None"))}</small></div>
+    <div class="canvas-legend">${badge("Completed", "green")}${badge("Blocked / interrupted", "amber")}${badge("Failed / escalated", "rose")}${badge("Pending", "muted")}</div>
+    ${workflowPanel(run, audit)}`;
+  for (const name of openSteps) {
+    const details = content.querySelector(`[data-step="${CSS.escape(name)}"]`);
+    if (details) details.open = true;
+  }
+  if (focused) $("#canvas-run")?.focus();
+}
+function openExecution(id = null) {
+  if (id) state.run = id;
+  renderExecution();
+  $("#execution").showModal();
+}
+$("#open-execution").addEventListener("click", () => openExecution());
+$("#execution").addEventListener("change", (event) => {
+  if (event.target.id !== "canvas-run") return;
+  state.run = event.target.value;
+  renderExecution();
+});
+$("#execution").addEventListener("click", (event) => {
+  const key = event.target.closest("[data-step-link]")?.dataset.stepLink;
+  if (!key) return;
+  const details = $("#execution-content").querySelector(`[data-step="${CSS.escape(key)}"]`);
+  details.open = true;
+  details.querySelector("summary").focus();
+});
+
+async function openEvents() {
+  const content = $("#events-content");
+  content.innerHTML = '<p class="empty" role="status">Loading events…</p>';
+  $("#events").showModal();
+  try {
+    const records = await api("/events");
+    content.innerHTML = records.map(({ event_id, idempotency_key, track, channel, contact, contact_id, thread_id, run_id, decision, status, cost_usd, security, created_at }) =>
+      `<article class="event-row"><header><div><strong>${esc(event_id)}</strong><p>${esc(contact)} · ${time(created_at, true)}</p></div>
+        <button class="button" data-event-thread="${esc(thread_id)}" data-event-run="${esc(run_id)}">Inspect run ${icon("arrow")}</button></header>
+        <div class="tag-group">${labelsForTrack(track)}${channelBadge(channel)}${badge(humanize(decision), statusColors[status])}${badge(`${cost(cost_usd)} simulated`, "gold")}</div>
+        <details><summary>Delivery metadata</summary><pre>${esc(JSON.stringify({ event_id, idempotency_key, contact_id, thread_id, run_id, decision, status, security }, null, 2))}</pre></details></article>`
+    ).join("") || '<p class="empty">No accepted events yet.</p>';
+  } catch (error) {
+    content.innerHTML = `<p role="alert">${esc(error.message)}</p>`;
+  }
+}
+$("#open-events").addEventListener("click", openEvents);
+$("#events").addEventListener("click", (event) => {
+  const item = event.target.closest("[data-event-run]");
+  if (!item) return;
+  perform(async () => {
+    await refresh({ choose: item.dataset.eventThread, run: item.dataset.eventRun });
+    $("#events").close();
+    openExecution(item.dataset.eventRun);
+  });
+});
+for (const dialog of document.querySelectorAll("dialog")) {
+  dialog.addEventListener("close", () => {
+    if (!document.querySelector("dialog[open]") && document.activeElement === document.body) $("#open-inbox").focus();
+  });
+}
+document.addEventListener("click", (event) => {
+  const copy = event.target.closest("dialog [data-copy]");
+  if (copy) perform(async () => {
+    await navigator.clipboard.writeText(copy.dataset.copy);
+    toast("Copied.");
+  });
+});
+
+$("#compact-architecture").addEventListener("click", (event) => {
+  const track = event.target.closest("[data-track-link]")?.dataset.trackLink;
+  if (track) {
+    $("#track").value = track;
+    renderThreads();
+    $("#track").focus();
+  } else if (event.target.closest("[data-architecture]")) {
+    $("#open-insights").click();
+  }
 });

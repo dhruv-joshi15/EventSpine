@@ -181,6 +181,18 @@ class EventSpine:
                 raise KeyError(thread_id)
         return {"unread": False}
 
+    def events(self, limit):
+        with self.database.connect() as db:
+            events = rows(db, """SELECT e.event_id,e.idempotency_key,e.channel,e.security,e.created_at,
+                t.id AS thread_id,t.contact_id,t.track,c.name AS contact,w.id AS run_id,w.status,w.decision,
+                COALESCE(l.microdollars,0)/1000000.0 AS cost_usd
+                FROM inbound_events e JOIN threads t ON t.id=e.thread_id JOIN contacts c ON c.id=t.contact_id
+                JOIN workflow_runs w ON w.event_id=e.event_id LEFT JOIN cost_ledger l ON l.run_id=w.id
+                ORDER BY e.rowid DESC LIMIT ?""", (limit,))
+            for event in events:
+                event["security"] = json.loads(event["security"])
+            return events
+
     def telemetry(self):
         with self.database.connect() as db:
             counts = dict(db.execute("""SELECT
@@ -193,7 +205,12 @@ class EventSpine:
                 (SELECT COUNT(*) FROM inbound_events) AS events,
                 (SELECT COUNT(*) FROM messages) AS messages,
                 (SELECT COUNT(*) FROM workflow_runs) AS runs,
-                (SELECT COUNT(*) FROM contacts) AS contacts""").fetchone())
+                (SELECT COUNT(*) FROM contacts) AS contacts,
+                (SELECT COUNT(*) FROM threads) AS threads,
+                (SELECT COUNT(*) FROM cost_ledger) AS cost_entries""").fetchone())
+            counts["track_cost"] = dict(db.execute("""SELECT t.track,SUM(l.microdollars) FROM cost_ledger l
+                JOIN workflow_runs w ON w.id=l.run_id JOIN inbound_events e ON e.event_id=w.event_id
+                JOIN threads t ON t.id=e.thread_id GROUP BY t.track""").fetchall())
             counts["l0_percent"] = 100 * counts["l0_count"] / counts["l0_eligible"] if counts["l0_eligible"] else 0
             return counts
 
@@ -214,6 +231,9 @@ class EventSpine:
                 (SELECT COUNT(*) FROM workflow_runs WHERE status='interrupted') AS interrupted,
                 (SELECT COUNT(*) FROM workflow_runs WHERE recovered_at IS NOT NULL) AS recovered,
                 (SELECT COUNT(*) FROM workflow_attempts WHERE attempt > 1) AS retries,
-                (SELECT COUNT(*) FROM workflow_runs WHERE decision='provider_failure') AS exhausted
+                (SELECT COUNT(*) FROM workflow_runs WHERE decision='provider_failure') AS exhausted,
+                (SELECT COUNT(*) FROM contacts) AS contacts,
+                (SELECT COUNT(*) FROM contact_aliases) AS aliases,
+                (SELECT COUNT(*) FROM reconciliation_audit WHERE review=1) AS reviews
             """).fetchone())
             return {"tracks": tracks, "routes": routes, "reliability": reliability}
