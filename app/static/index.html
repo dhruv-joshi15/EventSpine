@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Operator Inbox · EventSpine</title>
+  <link rel="icon" href="/static/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css">
+  <script type="module" src="/static/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="EventSpine home">
+      <img src="/static/logo.svg" width="37" height="37" alt="">
+      <span><strong>EventSpine</strong><small>Unified Intelligence &amp; Orchestration Platform</small></span>
+    </a>
+    <div class="top-actions">
+      <span class="environment"><span class="live-dot"></span>Offline engine</span>
+      <span class="provider">Mock LLM</span>
+      <button class="button lab-open" id="open-lab">Demo Lab</button>
+    </div>
+  </header>
+  <main class="shell">
+    <section class="overview" aria-labelledby="workspace-title">
+      <div class="breadcrumb"><span data-icon="layers"></span> Workspace <span class="slash">/</span> <span>Operator console</span></div>
+      <div class="workspace-heading">
+        <div><h1 id="workspace-title">Operator Inbox</h1><p>Every event. One identity. Complete control.</p></div>
+        <div class="workspace-meta"><span class="live-dot"></span><span>LOCAL DEMO</span><span class="slash">/</span><span id="event-counter">— events</span></div>
+      </div>
+      <div class="metrics" id="metrics" aria-label="Live telemetry"></div>
+    </section>
+    <section class="workspace" aria-label="Inbox workspace">
+      <aside class="inbox" aria-label="Thread list">
+        <div class="inbox-tools">
+          <div class="section-heading"><h2>Conversations</h2><span id="thread-count" class="count">—</span></div>
+          <label class="search"><span data-icon="search"></span><input id="search" type="search" placeholder="Search conversations" aria-label="Search conversations"><kbd>/</kbd></label>
+          <div class="filters">
+            <select id="track" aria-label="Filter by track"><option value="">All tracks</option><option value="contact_center">Contact Center</option><option value="sales_c2a">Sales &amp; C2A</option><option value="talent_intake">Talent OS</option></select>
+            <select id="status" aria-label="Filter by status"><option value="">All statuses</option><option value="AI_DRAFTED">AI drafted</option><option value="HUMAN_LOCKED">Human locked</option><option value="escalated">Escalated</option><option value="TRIAGED">Triaged</option><option value="NEW">New</option></select>
+          </div>
+        </div>
+        <nav id="thread-list" class="thread-list" aria-label="Conversations"><p class="empty">Loading conversations…</p></nav>
+      </aside>
+      <section class="conversation" aria-label="Selected conversation">
+        <div id="conversation-heading" class="conversation-heading"><p class="empty">Loading conversation…</p></div>
+        <div id="timeline" class="timeline" tabindex="0" aria-label="Conversation timeline"></div>
+        <form id="reply-form" class="composer" hidden>
+          <label for="reply">Operator reply</label>
+          <textarea id="reply" rows="2" maxlength="8000" required placeholder="Write a reply…"></textarea>
+          <div class="composer-actions"><span>Saved locally</span><button class="button primary" id="send" type="submit" disabled>Send reply</button></div>
+        </form>
+      </section>
+      <aside class="inspector" id="inspector" aria-label="Intelligence Inspector">
+        <div class="inspector-heading"><div class="section-heading"><h2><span data-icon="scan"></span> Intelligence Inspector</h2><button class="button inspector-toggle" id="inspector-toggle" aria-controls="tabs inspector-content" aria-expanded="true">Hide</button></div>
+          <div id="tabs" class="tabs" role="tablist" aria-label="Inspector sections">
+            <button role="tab" id="tab-contact" aria-selected="true" aria-controls="inspector-content" data-tab="contact">Contact</button>
+            <button role="tab" id="tab-workflow" aria-selected="false" aria-controls="inspector-content" data-tab="workflow" tabindex="-1">Workflow</button>
+            <button role="tab" id="tab-audit" aria-selected="false" aria-controls="inspector-content" data-tab="audit" tabindex="-1">Audit</button>
+            <button role="tab" id="tab-security" aria-selected="false" aria-controls="inspector-content" data-tab="security" tabindex="-1">Security</button>
+          </div>
+        </div>
+        <div id="inspector-content" class="inspector-content" role="tabpanel" aria-labelledby="tab-contact" tabindex="0"></div>
+      </aside>
+    </section>
+    <footer class="footer"><span><span data-icon="database"></span> SQLite event store <span class="slash">/</span> Durable checkpoints</span><a href="/docs">API reference <span aria-hidden="true">↗</span></a></footer>
+  </main>
+  <dialog id="lab" aria-labelledby="lab-title">
+    <div class="lab-top"><div><span class="breadcrumb"><span data-icon="flask"></span> Local demo</span><h2 id="lab-title">Demo Lab</h2><p>Send test events through the live workflow engine.</p></div><button class="icon-button" id="close-lab" type="button" aria-label="Close Demo Lab" data-icon="close"></button></div>
+    <div class="lab-body"><div id="scenarios" class="scenarios"></div>
+    <section class="lab-result" id="lab-result" aria-live="polite"><p class="empty">Choose a scenario to inspect its response.</p></section></div>
+    <div class="lab-footer"><button class="button" id="resume" type="button">Resume worker</button><button class="button" id="released" type="button" disabled>Release &amp; send follow-up</button></div>
+  </dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

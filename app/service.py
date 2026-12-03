@@ -169,6 +169,8 @@ class EventSpine:
                 (SELECT COUNT(*) FROM duplicate_receipts) AS duplicates,
                 (SELECT COUNT(*) FROM threads WHERE human_locked=1) AS locked,
                 (SELECT COUNT(*) FROM inbound_events) AS events,
+                (SELECT COUNT(*) FROM messages) AS messages,
+                (SELECT COUNT(*) FROM workflow_runs) AS runs,
                 (SELECT COUNT(*) FROM contacts) AS contacts""").fetchone())
             counts["l0_percent"] = 100 * counts["l0_count"] / counts["l0_eligible"] if counts["l0_eligible"] else 0
             return counts

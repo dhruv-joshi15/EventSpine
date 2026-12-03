@@ -30,6 +30,9 @@ class MockLLMProvider:
         elif track == "talent_intake":
             reply = ("Thanks for your interest in the role. We’ve received your details for the hiring team to review. "
                      "If you have a preferred start date or a portfolio to share, please include it in your next reply.")
+        elif "invoice reference is" in inquiry:
+            reply = ("Thanks for sharing the invoice reference. I’ll check which receipt matches the charge "
+                     "and follow up with the correct download link.")
         elif any(word in inquiry for word in ("invoice", "receipt", "billing", "duplicate charge")):
             reply = ("Thanks for flagging this. I can help check the billing activity and locate the correct invoice. "
                      "Could you share the invoice reference and the dates of the charges you see?")

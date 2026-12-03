@@ -27,7 +27,7 @@ def create_app(db_path: Path, *, seed_data=True, provider=None, plus_aliases=Tru
             seed(service)
         yield
 
-    app = FastAPI(title="EventSpine", version="1.0.0", lifespan=lifespan)
+    app = FastAPI(title="EventSpine", version="1.0.0", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.service = service
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
@@ -51,6 +51,10 @@ def create_app(db_path: Path, *, seed_data=True, provider=None, plus_aliases=Tru
     @app.get("/", include_in_schema=False)
     def index():
         return FileResponse(STATIC / "index.html")
+
+    @app.get("/docs", include_in_schema=False)
+    def reference():
+        return FileResponse(STATIC / "docs.html")
 
     @app.post("/webhooks/ingest")
     def ingest(event: Inbound):

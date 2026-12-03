@@ -5,11 +5,11 @@ from .database import identifier
 from .models import Identity
 
 
-def aliases(identity: Identity, plus_aliases: bool):
+def aliases(identity: Identity):
     if identity.email:
         value = identity.email.lower()
         local, domain = value.rsplit("@", 1)
-        key = f"{local.split('+', 1)[0]}@{domain}" if plus_aliases else value
+        key = f"{local.split('+', 1)[0]}@{domain}"
         yield "email", value, key
     if identity.phone:
         digits = re.sub(r"[^0-9]", "", identity.phone)
@@ -21,11 +21,13 @@ def aliases(identity: Identity, plus_aliases: bool):
 
 
 def reconcile(db, identity: Identity, timestamp: str, plus_aliases: bool):
-    candidates = list(aliases(identity, plus_aliases))
+    candidates = list(aliases(identity))
+    match_column = 'match_key' if plus_aliases else 'value'
     owners = {
         row["contact_id"]
-        for kind, _, key in candidates
-        for row in db.execute("SELECT contact_id FROM contact_aliases WHERE kind=? AND match_key=?", (kind, key))
+        for kind, value, key in candidates
+        for row in db.execute(f"SELECT contact_id FROM contact_aliases WHERE kind=? AND {match_column}=?",
+                              (kind, key if plus_aliases else value))
     }
     audit = []
     if len(owners) == 1:

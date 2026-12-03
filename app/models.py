@@ -37,4 +37,3 @@ class Reply(BaseModel):
 
 class ScenarioInput(BaseModel):
     thread_id: Token | None = None
-    event_id: Token | None = None
