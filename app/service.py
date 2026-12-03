@@ -36,7 +36,8 @@ class EventSpine:
             thread = db.execute(
                 """INSERT INTO threads(id,contact_id,track,conversation,channel,updated_at,unread)
                    VALUES (?,?,?,?,?,?,1) ON CONFLICT(contact_id,track,conversation)
-                   DO UPDATE SET channel=excluded.channel,updated_at=excluded.updated_at,unread=1
+                   DO UPDATE SET channel=excluded.channel,updated_at=excluded.updated_at,unread=1,
+                       status=CASE WHEN threads.status='CLOSED' THEN 'NEW' ELSE threads.status END
                    RETURNING id,human_locked""", (thread_id, contact_id, event.track, conversation, event.channel, timestamp)
             ).fetchone()
             thread_id = thread["id"]
@@ -85,7 +86,7 @@ class EventSpine:
             if locked:
                 updated = db.execute(
                     """UPDATE threads SET previous_status=status,status='HUMAN_LOCKED',human_locked=1
-                       WHERE id=? AND human_locked=0""", (thread_id,)
+                       WHERE id=? AND human_locked=0 AND status!='CLOSED'""", (thread_id,)
                 )
                 if updated.rowcount:
                     # Latch takeover on queued events so a quick release cannot revive them.
@@ -105,6 +106,27 @@ class EventSpine:
                 db.execute("INSERT INTO messages(thread_id,kind,body,created_at) VALUES (?,'control',?,?)",
                            (thread_id, "Human control enabled." if locked else "Human control released.", now()))
             return dict(thread)
+
+    def close_thread(self, thread_id):
+        with self.database.connect(write=True) as db:
+            thread = db.execute("SELECT status FROM threads WHERE id=?", (thread_id,)).fetchone()
+            if not thread:
+                raise KeyError(thread_id)
+            if thread["status"] != "CLOSED":
+                db.execute(
+                    """UPDATE threads SET status='CLOSED', human_locked=0, previous_status=NULL,
+                       unread=0, updated_at=? WHERE id=?""", (now(), thread_id)
+                )
+                db.execute(
+                    """UPDATE workflow_runs SET decision='thread_closed'
+                       WHERE status IN ('pending','running','interrupted') AND decision='ai'
+                       AND event_id IN (SELECT event_id FROM inbound_events WHERE thread_id=?)""", (thread_id,)
+                )
+                db.execute(
+                    "INSERT INTO messages(thread_id,kind,body,created_at) VALUES (?,'control',?,?)",
+                    (thread_id, "Conversation closed.", now()),
+                )
+            return {"id": thread_id, "status": "CLOSED", "human_locked": 0}
 
     def reply(self, thread_id, body):
         safe, _ = sanitize(body)

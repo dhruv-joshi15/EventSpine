@@ -11,7 +11,7 @@ INCOMPLETE = ("pending", "running", "interrupted")
 def checkpoint(db, run_id, step, result, *, status="completed", error=None):
     timestamp = now()
     db.execute(
-        """UPDATE workflow_steps SET status=?, attempts=MAX(attempts,1),
+        """UPDATE workflow_steps SET status=?, attempts=CASE WHEN name='draft' THEN attempts ELSE MAX(attempts,1) END,
            started_at=COALESCE(started_at,?), completed_at=?, result=?, error=?
            WHERE run_id=? AND name=?""",
         (status, timestamp, timestamp, json.dumps(result), error, run_id, step),
@@ -42,18 +42,26 @@ class WorkflowRunner:
                     "SELECT status FROM workflow_steps WHERE run_id=? AND name='triage'", (run_id,)
                 ).fetchone()
                 if triage["status"] == "pending":
-                    db.execute("UPDATE threads SET status='TRIAGED' WHERE id=? AND status='NEW'", (run["thread_id"],))
+                    db.execute(
+                        """UPDATE threads SET status='TRIAGED' WHERE id=? AND status='NEW'
+                           AND ?=(SELECT event_id FROM inbound_events WHERE thread_id=? ORDER BY rowid DESC LIMIT 1)""",
+                        (run["thread_id"], run["event_id"], run["thread_id"]),
+                    )
                     checkpoint(db, run_id, "triage", {"route": run["decision"], "track": run["track"]})
                 if interrupt:
                     db.execute("UPDATE workflow_runs SET status='interrupted' WHERE id=?", (run_id,))
             if interrupt:
                 return
             self._draft(run)
+            return True
 
     def _draft(self, run):
         run_id = run["id"]
         while True:
             with self.database.connect(write=True) as db:
+                status = db.execute("SELECT status FROM workflow_runs WHERE id=?", (run_id,)).fetchone()[0]
+                if status not in INCOMPLETE:
+                    return
                 outcome = self._outcome(db, run)
                 db.execute(
                     """UPDATE workflow_attempts SET status='interrupted', completed_at=?,
@@ -82,6 +90,11 @@ class WorkflowRunner:
             # The write transaction orders takeover against both provider entry and draft publication.
             # Keep this section short. The provider is in-process and deterministic.
             with self.database.connect(write=True) as db:
+                reservation = db.execute(
+                    "SELECT status FROM workflow_attempts WHERE run_id=? AND attempt=?", (run_id, attempt)
+                ).fetchone()
+                if reservation["status"] != "running":
+                    return
                 outcome = self._outcome(db, run)
                 if outcome != "ai":
                     self._record_attempt(db, run_id, attempt, "blocked")
@@ -101,7 +114,11 @@ class WorkflowRunner:
                 db.execute("INSERT INTO messages(thread_id,event_id,kind,body,created_at) VALUES (?,?,'draft',?,?)",
                            (run["thread_id"], run["event_id"], draft.text, now()))
                 db.execute("INSERT INTO cost_ledger VALUES (?,?)", (run_id, draft.microdollars))
-                db.execute("UPDATE threads SET status='AI_DRAFTED' WHERE id=?", (run["thread_id"],))
+                db.execute(
+                    """UPDATE threads SET status='AI_DRAFTED' WHERE id=? AND status!='CLOSED'
+                       AND ?=(SELECT event_id FROM inbound_events WHERE thread_id=? ORDER BY rowid DESC LIMIT 1)""",
+                    (run["thread_id"], run["event_id"], run["thread_id"]),
+                )
                 self._record_attempt(db, run_id, attempt, "completed")
                 checkpoint(db, run_id, "draft", {"microdollars": draft.microdollars, "provider_attempts": attempt})
                 self._finish(db, run_id, "completed", "ai")
@@ -139,6 +156,4 @@ class WorkflowRunner:
                 pending = [row[0] for row in db.execute(
                     "SELECT id FROM workflow_runs WHERE status IN ('pending','running','interrupted') ORDER BY created_at"
                 )]
-            for run_id in pending:
-                self.run(run_id, recovering=True)
-            return pending
+            return [run_id for run_id in pending if self.run(run_id, recovering=True)]

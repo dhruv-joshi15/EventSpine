@@ -362,3 +362,23 @@ def test_insights_counts_committed_events_and_charges_by_track(workspace):
     assert insights["reliability"] == {
         "completed": 1, "interrupted": 0, "recovered": 0, "retries": 0, "exhausted": 0,
     }
+
+
+def test_close_suppresses_queued_drafts_and_new_delivery_reopens(workspace):
+    client, service, provider = workspace
+    paused = service.ingest(Inbound(**payload()), interrupt=True)
+    path = f"/threads/{paused['thread_id']}/close"
+    assert client.post(path).json()["status"] == "CLOSED"
+    assert client.post(path).json()["status"] == "CLOSED"
+    assert submit(client)["duplicate_ignored"]
+    assert detail(client, paused)["thread"]["status"] == "CLOSED"
+    new = submit(client, "new", text="The invoice reference is INV-2048.")
+    assert new["thread_id"] == paused["thread_id"]
+    assert detail(client, new)["thread"]["status"] == "AI_DRAFTED"
+    assert service.runner.resume_incomplete_runs() == [paused["run_id"]]
+    snapshot = detail(client, new)
+    old = next(run for run in snapshot["runs"] if run["id"] == paused["run_id"])
+    assert old["decision"] == "thread_closed"
+    assert old["steps"][5]["attempts"] == 0
+    assert provider.invocations == count(service, "cost_ledger") == 1
+    assert "sharing the invoice reference" in next(message["body"] for message in snapshot["messages"] if message["kind"] == "draft")

@@ -80,6 +80,10 @@ def create_app(db_path: Path, *, seed_data=True, provider=None, plus_aliases=Tru
     def release(thread_id: str):
         return service.set_lock(thread_id, False)
 
+    @app.post("/threads/{thread_id}/close")
+    def close_thread(thread_id: str):
+        return service.close_thread(thread_id)
+
     @app.post("/threads/{thread_id}/reply")
     def reply(thread_id: str, message: Reply):
         return service.reply(thread_id, message.text)
