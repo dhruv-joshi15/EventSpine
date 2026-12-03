@@ -6,7 +6,7 @@ EventSpine is a local operator inbox that reconciles identities and durably proc
 
 ![Operator Inbox with live telemetry, Elena Rossi’s billing conversation and her canonical contact record](docs/screenshots/operator-inbox.png)
 
-[3:08 captioned walkthrough](docs/eventspine-walkthrough.webm) · [Assessment coverage](docs/assessment-coverage.md) · [Demo Lab](docs/screenshots/demo-lab.png) · [Paused workflow](docs/screenshots/workflow-checkpoint.png) · [Mobile workspace](docs/screenshots/mobile.png) · [Walkthrough outline](docs/walkthrough.md)
+[3:08 captioned walkthrough](docs/eventspine-walkthrough.webm) · [Assessment coverage](docs/assessment-coverage.md) · [Insights](docs/screenshots/insights.png) · [Demo Lab](docs/screenshots/demo-lab.png) · [Paused workflow](docs/screenshots/workflow-checkpoint.png) · [Mobile workspace](docs/screenshots/mobile.png) · [Walkthrough outline](docs/walkthrough.md)
 
 ## Start locally
 
@@ -17,6 +17,9 @@ Use Python 3.11+ with SQLite 3.35+.
 ```
 
 Open **http://127.0.0.1:8000**. The script creates `.venv`, installs dependencies on first use and starts one FastAPI process. Startup seeds eight synthetic deliveries across seven threads. Restarts preserve the database without adding seed duplicates to telemetry.
+
+Open **Insights** to explore store-wide costs, routing decisions, and reliability. Select a business track in the Unified Event Spine to filter the inbox. In the Inspector, **Contact** links to persisted aliases and associated conversations. **Workflow** opens checkpoint details from the Execution Canvas and shows the chronological event timeline.
+
 
 ```sh
 # Portable manual setup
@@ -174,7 +177,7 @@ Identity aliases and conflict audit fields retain matching values for investigat
 | Method | Endpoint |
 | --- | --- |
 | POST | `/webhooks/ingest` |
-| GET | `/threads`, `/threads/{id}`, `/telemetry` |
+| GET | `/threads`, `/threads/{id}`, `/telemetry`, `/insights` |
 | POST | `/threads/{id}/read`, `/threads/{id}/reply`, `/threads/{id}/takeover`, `/threads/{id}/release` |
 | POST | `/demo/resume`, `/demo/scenarios/{name}` |
 | GET | `/docs` offline API reference and `/openapi.json` generated FastAPI schema |

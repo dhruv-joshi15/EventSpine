@@ -162,7 +162,7 @@ function renderConversation({ thread, runs, messages }, selectionChanged) {
   const lockFocused = document.activeElement?.id === "lock-button";
   header.innerHTML = `
     <div class="conversation-title">${avatar(thread)}
-      <div class="conversation-name"><h2>${esc(thread.name)}</h2><small>${esc(thread.contact_id)}</small></div>
+      <div class="conversation-name"><h2 tabindex="-1">${esc(thread.name)}</h2><small>${esc(thread.contact_id)}</small></div>
       <button class="button" id="lock-button">${icon(thread.human_locked ? "unlock" : "lock")}${thread.human_locked ? "Release control" : "Take over"}</button>
     </div>
     <div class="heading-tags">${labelsForTrack(thread.track)}${channelBadge(thread.channel)}${statusBadge({ ...thread, run_status: runs[0]?.status })}</div>
@@ -193,15 +193,41 @@ function renderConversation({ thread, runs, messages }, selectionChanged) {
 }
 const copyId = (id, label) => `<div class="id-line"><code>${esc(id)}</code><button class="icon-button" data-copy="${esc(id)}" aria-label="Copy ${label}" title="Copy ${label}">${icon("copy")}</button></div>`;
 const inspect = (heading, inner) => `<section class="inspect-section"><h3>${heading}</h3>${inner}</section>`;
+const identityCounts = new Map();
+function identityGraph(thread, aliases, linkedThreads) {
+  const groups = [
+    ["email", "Email", "mail", "cyan", 50, 14],
+    ["phone", "Phone", "phone", "green", 81, 50],
+    ["crm", "CRM", "crm", "violet", 50, 86],
+    ["threads", "Threads", "chat", "gold", 19, 50],
+  ].map(([key, label, glyph, color, x, y]) => ({
+    key, label, glyph, color, x, y,
+    count: key === "threads" ? linkedThreads.length : aliases.filter(({ kind }) => kind === key).length,
+  })).filter(({ count }) => count);
+  const previous = identityCounts.get(thread.contact_id);
+  identityCounts.set(thread.contact_id, new Map(groups.map(({ key, count }) => [key, count])));
+  return `<div class="constellation" aria-label="Identity constellation">
+    <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><ellipse cx="50" cy="50" rx="31" ry="36"/><ellipse cx="50" cy="50" rx="38" ry="44"/>
+      ${groups.map(({ key, count, color, x, y }) => `<line data-new="${Boolean(previous && count > (previous.get(key) ?? 0))}" x1="50" y1="50" x2="${x}" y2="${y}" style="--accent:var(--${color})"/>`).join("")}
+    </svg>
+    <div class="constellation-core">${avatar(thread)}</div>
+    ${groups.map(({ key, label, glyph, color, x, y, count }) => `<button class="constellation-node" data-inspect-target="identity-${key}" style="--x:${x}%;--y:${y}%;--accent:var(--${color})" aria-label="${label}, ${count} linked">${icon(glyph)}<span>${label} · ${count}</span></button>`).join("")}
+  </div>`;
+}
 function contactPanel({ aliases, audit, associations, thread }) {
+  const linkedThreads = state.threads.filter((item) => item.contact_id === thread.contact_id);
   const groups = [["email", "Email aliases", "mail"], ["phone", "Phone aliases", "phone"], ["crm", "CRM identifiers", "crm"]];
   return `<div class="profile">${avatar(thread)}<div><h3>${esc(thread.name)}</h3><small>Canonical contact</small></div></div>
+    ${identityGraph(thread, aliases, linkedThreads)}
     ${copyId(thread.contact_id, "contact ID")}
     ${audit.some((entry) => entry.review) ? '<div class="notice">Identity review required. See Audit.</div>' : ""}
-    ${groups.map(([kind, label, glyph]) => inspect(label, aliases.filter((entry) => entry.kind === kind).map((entry) => {
+    ${groups.map(([kind, label, glyph]) => inspect(`<span id="identity-${kind}" tabindex="-1">${label}</span>`, aliases.filter((entry) => entry.kind === kind).map((entry) => {
       const value = kind === "crm" ? JSON.parse(entry.value).join(" / ") : entry.value;
       return `<div class="alias">${icon(glyph)}<span>${esc(value)}</span></div>`;
     }).join("") || '<p class="label">None linked</p>')).join("")}
+    ${inspect('<span id="identity-threads" tabindex="-1">Linked threads</span>', linkedThreads.map((item) =>
+      `<button class="identity-thread" data-identity-thread="${esc(item.id)}" ${item.id === thread.id ? 'aria-current="true"' : ""}>${labelsForTrack(item.track)}<span>${esc(item.conversation)}</span></button>`
+    ).join(""))}
     ${inspect("Associated tracks and channels", `<div class="tag-group">${associations.map((item) => labelsForTrack(item.track) + channelBadge(item.channel)).join("")}</div>`)}`;
 }
 function auditPanel(entries) {
@@ -216,11 +242,39 @@ function runPicker(runs, run) {
     `<option value="${esc(item.id)}" ${item.id === run.id ? "selected" : ""}>${esc(item.event_id)}</option>`
   ).join("")}</select>`;
 }
-function workflowPanel(run) {
+function executionCanvas(run) {
+  const routeColor = run.decision === "ai" ? "violet" : run.decision === "human_lock" ? "amber" : "rose";
+  return `<section class="execution-canvas" aria-label="Execution Canvas">
+    <h3>Execution Canvas</h3>
+    <ol class="execution-graph">${run.steps.map((step) =>
+      `<li style="--accent:var(--${statusColors[step.status] || "muted"})" data-status="${esc(step.status)}">
+        <button type="button" data-step-link="${esc(step.name)}"><strong>${esc(humanize(step.name))}</strong><small>${esc(step.status)}</small></button>
+        ${step.name === "pre_gate" ? `<span class="execution-branch">${badge(humanize(run.decision), routeColor, "route")}</span>` : ""}
+        ${step.name === "draft" && run.attempts.length ? `<span class="execution-branch">${badge(`${run.attempts.length} provider attempts`, "gold", "repeat")}</span>` : ""}
+      </li>`
+    ).join("")}</ol>
+  </section>`;
+}
+
+function eventHistory(run, audit) {
+  const entries = [
+    ...run.steps.filter((step) => step.completed_at).map((step) => [step.completed_at, humanize(step.name), step.status]),
+    ...audit.filter((entry) => entry.event_id === run.event_id).map((entry) => [entry.created_at, "Identity audit", entry.reason]),
+    ...run.attempts.map((attempt) => [attempt.completed_at || attempt.started_at, `Provider attempt ${attempt.attempt}`, attempt.status]),
+  ];
+  if (run.recovered_at) entries.push([run.recovered_at, "Worker resumed", "Recovered"]);
+  entries.sort(([left], [right]) => left.localeCompare(right));
+  return `<details class="history" data-step="history"><summary>Event timeline</summary><ol class="step-list">${entries.map(([timestamp, label, detail]) =>
+    `<li class="step"><strong>${esc(label)}</strong> · ${esc(detail)}<small>${time(timestamp, true)}</small></li>`
+  ).join("")}</ol></details>`;
+}
+
+function workflowPanel(run, audit) {
   return `<div class="id-line">${badge(run.status, statusColors[run.status])}<span class="label">${cost(run.cost_usd)} simulated</span></div>
     ${copyId(run.id, "workflow run ID")}
     ${run.recovered_at ? `<p class="notice">Resumed ${time(run.recovered_at, true)}</p>` : ""}
     ${run.status === "interrupted" ? '<p class="notice">Paused at triage. Resume in Demo Lab.</p>' : ""}
+    ${executionCanvas(run)}${eventHistory(run, audit)}
     <ol class="step-list">${run.steps.map((step) => `<li class="step" style="--accent:var(--${statusColors[step.status] || "muted"})" data-active="${["running", "retrying"].includes(step.status)}">
       <details data-step="${esc(step.name)}"><summary><strong>${esc(humanize(step.name))}</strong> ${esc(step.status)}</summary>
         <small>Started ${time(step.started_at, true) || "—"} · Finished ${time(step.completed_at, true) || "—"}</small>
@@ -274,7 +328,7 @@ function renderInspector() {
   if (state.tab === "contact") content.innerHTML = contactPanel(state.detail);
   if (state.tab === "audit") content.innerHTML = auditPanel(state.detail.audit);
   if (state.tab === "workflow" || state.tab === "security") {
-    content.innerHTML = run ? runPicker(state.detail.runs, run) + (state.tab === "workflow" ? workflowPanel(run) : securityPanel(run))
+    content.innerHTML = run ? runPicker(state.detail.runs, run) + (state.tab === "workflow" ? workflowPanel(run, state.detail.audit) : securityPanel(run))
       : '<p class="empty">This conversation has no inbound checkpoints.</p>';
   }
   for (const name of openSteps) {
@@ -392,6 +446,23 @@ $("#inspector-content").addEventListener("change", (event) => {
   renderInspector();
 });
 $("#inspector-content").addEventListener("click", (event) => {
+  const identityTarget = event.target.closest("[data-inspect-target]")?.dataset.inspectTarget;
+  if (identityTarget) document.getElementById(identityTarget)?.focus();
+  const thread = event.target.closest("[data-identity-thread]")?.dataset.identityThread;
+  if (thread && thread !== state.selected) perform(async () => {
+    await api(`/threads/${encodeURIComponent(thread)}/read`, {});
+    await refresh({ choose: thread });
+    $("#conversation-heading h2")?.focus();
+  });
+  const step = event.target.closest("[data-step-link]")?.dataset.stepLink;
+  if (step) {
+    const details = $("#inspector-content").querySelector(`[data-step="${CSS.escape(step)}"]`);
+    if (details) {
+      details.open = true;
+      details.querySelector("summary").focus();
+    }
+  }
+
   const id = event.target.closest("[data-copy]")?.dataset.copy;
   if (id) perform(async () => {
     await navigator.clipboard.writeText(id);
@@ -423,7 +494,7 @@ $("#reply-form").addEventListener("submit", (event) => {
   });
 });
 document.addEventListener("keydown", (event) => {
-  if (event.key === "/" && !$("#lab").open && !event.target.closest?.("input,textarea,select,[contenteditable]")) {
+  if (event.key === "/" && !document.querySelector("dialog[open]") && !event.target.closest?.("input,textarea,select,[contenteditable]")) {
     event.preventDefault();
     $("#search").focus();
   }
@@ -521,3 +592,72 @@ perform(refresh);
 setInterval(() => {
   if (!document.hidden && !state.labBusy && !lockBusy && !sending) refresh().catch(() => {});
 }, 8000);
+
+function trackArchitecture(trackStats) {
+  return `<div class="architecture">
+    <div class="architecture-tracks">${Object.entries(tracks).map(([key, [label, color, glyph]]) =>
+      `<button class="architecture-track" data-track-link="${key}" style="--accent:var(--${color})">${icon(glyph)}<span><strong>${esc(label)}</strong><small>${trackStats[key]?.events ?? 0} events</small></span>${icon("arrow")}</button>`
+    ).join("")}</div>
+    <svg viewBox="0 0 130 150" preserveAspectRatio="none" aria-hidden="true">
+      ${Object.entries(tracks).map(([key, [, color]], index) => {
+        const path = `M0 ${25 + index * 50} C70 ${25 + index * 50}, 60 75, 130 75`;
+        return `<path class="architecture-path" d="${path}" style="--accent:var(--${color})"/>${trackStats[key]?.events ? `<path class="architecture-flow" d="${path}" style="--accent:var(--${color})"/>` : ""}`;
+      }).join("")}
+    </svg>
+    <div class="architecture-engine"><img alt="" src="/static/logo.svg" width="48" height="48"><strong>EventSpine</strong><small>Orchestration engine</small></div>
+  </div>`;
+}
+
+function measureBars(values, format = String) {
+  const max = Math.max(1, ...values.map(([, value]) => value));
+  return `<ul class="measure-bars">${values.map(([label, value, color]) =>
+    `<li style="--accent:var(--${color});--share:${100 * value / max}%"><span>${esc(label)}</span><strong>${esc(format(value))}</strong><i aria-hidden="true"></i></li>`
+  ).join("")}</ul>`;
+}
+
+function renderInsights({ tracks: records, routes, reliability }) {
+  const trackStats = Object.fromEntries(records.map((record) => [record.track, record]));
+  const count = (predicate) => routes.reduce((sum, route) => sum + (predicate(route) ? route.events : 0), 0);
+  const pending = ({ status }) => ["pending", "running", "interrupted"].includes(status);
+  const routing = [
+    ["AI-assisted", count(({ status, decision }) => status === "completed" && decision === "ai"), "violet"],
+    ["L0 decisions", records.reduce((sum, record) => sum + record.l0, 0), "green"],
+    ["Human-blocked", count(({ decision }) => decision === "human_lock"), "amber"],
+    ["Escalated outside L0", count(({ status, decision }) => status === "escalated" && !["opt_out", "injection", "out_of_policy"].includes(decision)), "rose"],
+    ["In flight or interrupted", count(pending), "cyan"],
+  ];
+  $("#insights-content").innerHTML = `
+    <section class="insight-panel"><h3>Unified Event Spine</h3>${trackArchitecture(trackStats)}</section>
+    <div class="intelligence-grid">
+      <section class="insight-panel"><h3>Cost intelligence</h3><p>Committed simulated charges by track</p>
+        ${measureBars(Object.entries(tracks).map(([key, [label, color]]) => [label, trackStats[key]?.microdollars ?? 0, color]), (value) => cost(value / 1e6))}
+        <p class="insight-note">${routing[1][1]} deterministic L0 decisions incurred $0 in provider charges.</p></section>
+      <section class="insight-panel"><h3>Routing intelligence</h3><p>Workflow runs by routing outcome</p>${measureBars(routing)}</section>
+      <section class="insight-panel"><h3>Reliability intelligence</h3><p>Run states and retry history</p>${measureBars([
+        ["Completed", reliability.completed, "green"], ["Currently interrupted", reliability.interrupted, "amber"],
+        ["Recovered", reliability.recovered, "cyan"], ["Retry attempts", reliability.retries, "gold"],
+        ["Retry budget exhausted", reliability.exhausted, "rose"],
+      ])}</section>
+    </div>`;
+}
+
+$("#open-insights").addEventListener("click", async () => {
+  const content = $("#insights-content");
+  content.innerHTML = '<p class="empty" role="status">Loading insights…</p>';
+  $("#insights").showModal();
+  try {
+    renderInsights(await api("/insights"));
+  } catch (error) {
+    content.innerHTML = `<p class="empty" role="alert">${esc(error.message)}</p>`;
+  }
+});
+$("#insights-content").addEventListener("click", (event) => {
+  const track = event.target.closest("[data-track-link]")?.dataset.trackLink;
+  if (!track) return;
+  $("#track").value = track;
+  $("#status").value = "";
+  $("#search").value = "";
+  renderThreads();
+  $("#insights").close();
+  $("#track").focus();
+});

@@ -18,6 +18,7 @@
     <div class="top-actions">
       <span class="environment"><span class="live-dot"></span>Offline engine</span>
       <span class="provider" id="home-provider">Mock LLM</span>
+      <button class="button" id="open-insights" type="button"><span data-icon="route"></span> Insights</button>
       <button class="button lab-open" id="open-lab">Demo Lab</button>
     </div>
   </header>
@@ -65,6 +66,13 @@
     </section>
     <footer class="footer"><span><span data-icon="database"></span> SQLite event store <span class="slash">/</span> Durable checkpoints</span><a href="/docs">API reference <span aria-hidden="true">↗</span></a></footer>
   </main>
+  <dialog id="insights" aria-labelledby="insights-title">
+    <div class="lab-top">
+      <div><h2 id="insights-title">Orchestration Insights</h2><p>Event volume, routing, and reliability from the local event store.</p></div>
+      <form method="dialog"><button class="icon-button" aria-label="Close Insights" data-icon="close"></button></form>
+    </div>
+    <div class="insights-body" id="insights-content"></div>
+  </dialog>
   <dialog id="lab" aria-labelledby="lab-title">
     <div class="lab-top"><div><span class="breadcrumb"><span data-icon="flask"></span> Local demo</span><h2 id="lab-title">Demo Lab</h2><p>Send test events through the live workflow engine.</p></div><button class="icon-button" id="close-lab" type="button" aria-label="Close Demo Lab" data-icon="close"></button></div>
     <div class="lab-body"><div id="scenarios" class="scenarios"></div>

@@ -88,6 +88,10 @@ def create_app(db_path: Path, *, seed_data=True, provider=None, plus_aliases=Tru
     def telemetry():
         return service.telemetry()
 
+    @app.get("/insights")
+    def insights():
+        return service.insights()
+
     @app.post("/demo/resume")
     def resume():
         return {"resumed_run_ids": service.runner.resume_incomplete_runs()}

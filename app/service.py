@@ -174,3 +174,24 @@ class EventSpine:
                 (SELECT COUNT(*) FROM contacts) AS contacts""").fetchone())
             counts["l0_percent"] = 100 * counts["l0_count"] / counts["l0_eligible"] if counts["l0_eligible"] else 0
             return counts
+
+    def insights(self):
+        with self.database.connect() as db:
+            db.execute("BEGIN")
+            tracks = rows(db, """SELECT t.track, COUNT(*) AS events,
+                SUM(COALESCE(c.microdollars, 0)) AS microdollars,
+                SUM(CASE WHEN w.finished_at IS NOT NULL
+                    AND w.decision IN ('opt_out','injection','out_of_policy') THEN 1 ELSE 0 END) AS l0
+                FROM inbound_events e JOIN threads t ON t.id=e.thread_id
+                LEFT JOIN workflow_runs w ON w.event_id=e.event_id
+                LEFT JOIN cost_ledger c ON c.run_id=w.id GROUP BY t.track""")
+            routes = rows(db, """SELECT decision, status, COUNT(*) AS events FROM workflow_runs
+                GROUP BY decision, status""")
+            reliability = dict(db.execute("""SELECT
+                (SELECT COUNT(*) FROM workflow_runs WHERE status='completed') AS completed,
+                (SELECT COUNT(*) FROM workflow_runs WHERE status='interrupted') AS interrupted,
+                (SELECT COUNT(*) FROM workflow_runs WHERE recovered_at IS NOT NULL) AS recovered,
+                (SELECT COUNT(*) FROM workflow_attempts WHERE attempt > 1) AS retries,
+                (SELECT COUNT(*) FROM workflow_runs WHERE decision='provider_failure') AS exhausted
+            """).fetchone())
+            return {"tracks": tracks, "routes": routes, "reliability": reliability}

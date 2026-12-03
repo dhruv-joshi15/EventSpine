@@ -341,3 +341,24 @@ def test_seed_restart_keeps_rows_and_metrics_stable(tmp_path):
         assert client.get("/telemetry").json() == first
         assert first["events"] == 8 and first["locked"] == 1 and first["duplicates"] == 0
         assert len(client.get("/threads").json()) == 7
+
+
+def test_insights_counts_committed_events_and_charges_by_track(workspace):
+    client, _, _ = workspace
+    empty = client.get("/insights").json()
+    assert empty["tracks"] == empty["routes"] == []
+    assert not any(empty["reliability"].values())
+
+    drafted = submit(client)
+    submit(client)
+    submit(client, "unsubscribe", track="sales_c2a", text="Please unsubscribe me.")
+    insights = client.get("/insights").json()
+
+    assert insights["tracks"] == [
+        {"track": "contact_center", "events": 1, "microdollars": round(drafted["cost_usd"] * 1e6), "l0": 0},
+        {"track": "sales_c2a", "events": 1, "microdollars": 0, "l0": 1},
+    ]
+    assert {"decision": "opt_out", "status": "blocked", "events": 1} in insights["routes"]
+    assert insights["reliability"] == {
+        "completed": 1, "interrupted": 0, "recovered": 0, "retries": 0, "exhausted": 0,
+    }
