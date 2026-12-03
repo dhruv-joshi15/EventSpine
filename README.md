@@ -1,12 +1,22 @@
 # <img src="app/static/logo.svg" alt="" width="32"> EventSpine
 
-**Unified Intelligence & Orchestration Platform**
+[![Tests](https://github.com/dhruv-joshi15/EventSpine/actions/workflows/test.yml/badge.svg)](https://github.com/dhruv-joshi15/EventSpine/actions/workflows/test.yml)
+
+**A durable event workspace for customer support, sales and talent operations.**
 
 EventSpine is a local operator inbox that reconciles identities and durably processes inbound customer support, sales and talent events. It is an independently developed technical assessment prototype for IQ Vector AI.
 
 ![Operator Inbox with live telemetry, Elena Rossi’s billing conversation and her canonical contact record](docs/screenshots/operator-inbox.png)
 
-[3:08 captioned walkthrough](docs/eventspine-walkthrough.webm) · [Assessment coverage](docs/assessment-coverage.md) · [Insights](docs/screenshots/insights.png) · [Demo Lab](docs/screenshots/demo-lab.png) · [Paused workflow](docs/screenshots/workflow-checkpoint.png) · [Mobile workspace](docs/screenshots/mobile.png) · [Walkthrough outline](docs/walkthrough.md)
+[Assessment coverage](docs/assessment-coverage.md) · [Hosted demo setup](docs/deployment.md) · [Walkthrough recording plan](docs/walkthrough.md)
+
+| Execution Canvas | Identity Constellation |
+| --- | --- |
+| ![Persisted workflow graph and selected checkpoint](docs/screenshots/workflow-checkpoint.png) | ![Canonical contact and linked identifiers](docs/screenshots/identity-constellation.png) |
+| **Intelligence** | **Demo Lab** |
+| ![Database-backed track, routing and reliability charts](docs/screenshots/insights.png) | ![Demo Lab recovery evidence](docs/screenshots/demo-lab.png) |
+
+[Event Explorer](docs/screenshots/event-explorer.png) · [Mobile workspace](docs/screenshots/mobile.png)
 
 ## Start locally
 
@@ -18,7 +28,7 @@ Use Python 3.11+ with SQLite 3.35+.
 
 Open **http://127.0.0.1:8000**. The script creates `.venv`, installs dependencies on first use and starts one FastAPI process. Startup seeds eight synthetic deliveries across seven threads. Restarts preserve the database without adding seed duplicates to telemetry.
 
-Open **Insights** to explore store-wide costs, routing decisions, and reliability. Select a business track in the Unified Event Spine to filter the inbox. In the Inspector, **Contact** links to persisted aliases and associated conversations. **Workflow** opens checkpoint details from the Execution Canvas and shows the chronological event timeline.
+**Intelligence** charts accepted deliveries, routing, simulated cost, reliability and identity. Select a track in the Unified Event Spine to filter the inbox. **Execution Canvas** opens the selected conversation with a run picker and all seven persisted checkpoints. Inbound turns and AI drafts link directly to their run. **Event Explorer** shows the latest accepted deliveries and routing metadata with links back to the canvas. The **Contact** inspector links canonical identities to persisted aliases and conversations.
 
 
 ```sh
@@ -30,7 +40,13 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 .venv/bin/python -m pytest -q
 ```
 
-The default database is `data/eventspine.sqlite3`. Set `EVENTSPINE_DB` to a fresh path for a clean demo, `EVENTSPINE_SEED=0` for an empty workspace or `EVENTSPINE_PLUS_ALIASES=0` to require exact email aliases after case normalization. The inbox, API reference and provider work offline after dependency setup.
+The default database is `data/eventspine.sqlite3`. For a fresh seeded run at port 8001, use a new temporary database. Historical drafts remain as they were originally persisted.
+
+```sh
+EVENTSPINE_DB="$(mktemp -d)/eventspine.sqlite3" .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8001
+```
+
+Set `EVENTSPINE_SEED=0` for an empty workspace or `EVENTSPINE_PLUS_ALIASES=0` to require exact email aliases after case normalization. The inbox, API reference and provider work offline after dependency setup.
 
 ### Demo Lab
 
@@ -101,9 +117,14 @@ stateDiagram-v2
     HUMAN_LOCKED --> NEW: Release if previously new
     HUMAN_LOCKED --> TRIAGED: Release if previously triaged
     HUMAN_LOCKED --> AI_DRAFTED: Release if previously drafted
+    NEW --> CLOSED: Close
+    TRIAGED --> CLOSED: Close
+    AI_DRAFTED --> CLOSED: Close
+    HUMAN_LOCKED --> CLOSED: Close
+    CLOSED --> NEW: New accepted delivery
 ```
 
-Thread state describes the conversation. Run state describes a single inbound delivery and can be pending, running, interrupted, completed, blocked or escalated. An opt-out or a failed run can leave a usable triaged thread. The prototype uses takeover as its operator terminal control. Closing conversations is outside the demo workflow.
+Thread state describes the conversation. Run state describes a single inbound delivery and can be pending, running, interrupted, completed, blocked or escalated. An opt-out or a failed run can leave a usable triaged thread. Operators can also close a conversation through `POST /threads/{id}/close`. Closing clears the lock and unread indicator, records a control message once, and suppresses queued AI work. A new accepted delivery on the same conversation reopens it and routes normally. Replays leave closure intact.
 
 ```mermaid
 erDiagram
@@ -139,7 +160,7 @@ sequenceDiagram
     N->>D: Commit draft, charge and final checkpoints atomically
 ```
 
-`resume_incomplete_runs()` can run from a new process. Recovery leaves completed checkpoint contents and timestamps intact. A provider attempt reservation commits before invocation. If the worker dies in the attempt, recovery records it as interrupted and counts it against the three-attempt limit. An interrupted attempt may have been reserved without reaching the provider. Failed mock attempts carry zero simulated charge. Successful local side effects and completion records share one transaction. A live provider could charge during a crash window, so local exactly-once persistence cannot provide exactly-once external invocation.
+`resume_incomplete_runs()` can run from a new process. Recovery leaves completed checkpoint contents and timestamps intact. The runner verifies its reservation in the provider transaction before making a call, so a superseded reservation cannot create a duplicate draft or charge. The supported topology is one Uvicorn worker per SQLite store. Concurrent independent workers can consume reservations when a recovery overtakes live work. A provider attempt reservation commits before invocation. If the worker dies in the attempt, recovery records it as interrupted and counts it against the three-attempt limit. An interrupted attempt may have been reserved without reaching the provider. Failed mock attempts carry zero simulated charge. Successful local side effects and completion records share one transaction. A live provider could charge during a crash window, so local exactly-once persistence cannot provide exactly-once external invocation.
 
 ### Human control
 
@@ -166,7 +187,7 @@ The pre-gate masks recognizable email, phone and payment-card formats in stored 
 | Metric | Definition |
 | --- | --- |
 | Simulated LLM cost | Sum of committed cost-ledger rows, converted from integer microdollars |
-| $0 L0 resolution | Finished opt-out, injection and out-of-policy runs divided by all finished unique runs excluding human-lock suppression. The denominator includes failed and identity-review runs. |
+| $0 L0 resolution | Finished opt-out, injection and out-of-policy runs divided by all finished unique runs excluding human-lock suppression. The denominator includes failed, identity-review and finished closure-suppressed runs. |
 | Duplicates dropped | Number of duplicate receipts, with one receipt per dropped delivery |
 | Human-locked threads | Count of currently locked threads |
 
@@ -177,9 +198,11 @@ Identity aliases and conflict audit fields retain matching values for investigat
 | Method | Endpoint |
 | --- | --- |
 | POST | `/webhooks/ingest` |
-| GET | `/threads`, `/threads/{id}`, `/telemetry`, `/insights` |
-| POST | `/threads/{id}/read`, `/threads/{id}/reply`, `/threads/{id}/takeover`, `/threads/{id}/release` |
+| GET | `/threads`, `/threads/{id}`, `/events`, `/telemetry`, `/insights` |
+| POST | `/threads/{id}/read`, `/threads/{id}/reply`, `/threads/{id}/takeover`, `/threads/{id}/release`, `/threads/{id}/close` |
 | POST | `/demo/resume`, `/demo/scenarios/{name}` |
 | GET | `/docs` offline API reference and `/openapi.json` generated FastAPI schema |
 
 The app is designed for trusted local use and synthetic data. It has a single runner and uses serial SQLite writes for provider execution. A distributed version would use PostgreSQL transactions and worker leases or Temporal, plus provider idempotency keys and an outbox for delivery. Public deployment would require authenticated and signed webhooks, authorization, tenant separation, encryption, retention policy and privacy review. Opt-out handling is per event in this exercise. A production deployment would persist channel-specific contact consent.
+
+The optional [hosted reviewer entry point](docs/deployment.md) serves FastAPI and the UI together. It requires a shared reviewer credential and uses SQLite on a mounted persistent disk.
