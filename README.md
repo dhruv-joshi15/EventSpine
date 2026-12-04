@@ -4,11 +4,9 @@
 
 **A durable event workspace for customer support, sales and talent operations.**
 
-EventSpine is a local operator inbox that reconciles identities and durably processes inbound customer support, sales and talent events. It is an independently developed technical assessment prototype for IQ Vector AI.
+EventSpine is an offline-first event orchestration platform for customer support, sales and talent operations. It combines durable workflow execution, cross-channel identity reconciliation, deterministic AI routing and human-in-the-loop controls in a unified operator workspace.
 
 ![Operator Inbox with live telemetry, Elena Rossi’s billing conversation and her canonical contact record](docs/screenshots/operator-inbox.png)
-
-[Assessment coverage](docs/assessment-coverage.md) · [Hosted demo setup](docs/deployment.md) · [Walkthrough recording plan](docs/walkthrough.md)
 
 | Execution Canvas | Identity Constellation |
 | --- | --- |
@@ -17,6 +15,15 @@ EventSpine is a local operator inbox that reconciles identities and durably proc
 | ![Database-backed track, routing and reliability charts](docs/screenshots/insights.png) | ![Demo Lab recovery evidence](docs/screenshots/demo-lab.png) |
 
 [Event Explorer](docs/screenshots/event-explorer.png) · [Mobile workspace](docs/screenshots/mobile.png)
+
+## Core capabilities
+
+- **Reliable ingestion:** transactional deduplication across event IDs and delivery keys.
+- **Identity resolution:** canonical contacts, cross-channel aliases and auditable conflict handling.
+- **Durable execution:** persisted checkpoints, resumable workflows and bounded retries.
+- **Human-in-the-loop control:** backend-enforced takeover, release and manual replies.
+- **Privacy-aware routing:** PII masking, deterministic security gates and simulated cost accounting.
+- **Operational visibility:** execution graphs, identity relationships, event exploration and live telemetry.
 
 ## Start locally
 
@@ -63,7 +70,7 @@ Use **/** to focus search and **Ctrl/⌘ + Enter** to save a local operator repl
 
 ## Architecture
 
-Python, FastAPI, Pydantic, SQLite and pytest drive a dependency-free HTML/CSS/JavaScript client. One SQLite file makes the assessment easy to run, inspect and restart. WAL permits reader access while short write transactions serialize ingestion and control changes.
+Python, FastAPI, Pydantic, SQLite and pytest drive a dependency-free HTML/CSS/JavaScript client. A single SQLite database makes the platform easy to run, inspect and restart. WAL permits reader access while short write transactions serialize ingestion and control changes.
 
 ```mermaid
 flowchart LR
@@ -203,6 +210,6 @@ Identity aliases and conflict audit fields retain matching values for investigat
 | POST | `/demo/resume`, `/demo/scenarios/{name}` |
 | GET | `/docs` offline API reference and `/openapi.json` generated FastAPI schema |
 
-The app is designed for trusted local use and synthetic data. It has a single runner and uses serial SQLite writes for provider execution. A distributed version would use PostgreSQL transactions and worker leases or Temporal, plus provider idempotency keys and an outbox for delivery. Public deployment would require authenticated and signed webhooks, authorization, tenant separation, encryption, retention policy and privacy review. Opt-out handling is per event in this exercise. A production deployment would persist channel-specific contact consent.
+The app is designed for trusted local use and synthetic data. It has a single runner and uses serial SQLite writes for provider execution. A distributed version would use PostgreSQL transactions and worker leases or Temporal, plus provider idempotency keys and an outbox for delivery. Public deployment would require authenticated and signed webhooks, authorization, tenant separation, encryption, retention policy and privacy review. Opt-out handling is currently scoped to individual events. A production deployment would persist channel-specific contact consent.
 
-The optional [hosted reviewer entry point](docs/deployment.md) serves FastAPI and the UI together. It requires a shared reviewer credential and uses SQLite on a mounted persistent disk.
+An optional authenticated hosted mode serves FastAPI and the UI together, using SQLite on a mounted persistent disk.
